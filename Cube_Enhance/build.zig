@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .linkage = .dynamic,
-        .name = "Unique_reroll",
+        .name = "Cube_Enhance",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,

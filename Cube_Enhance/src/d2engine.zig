@@ -20,7 +20,7 @@ pub const UnitAny = extern struct {
     pPath: ?*anyopaque, // 0x2C
     _30: [5]DWORD, // 0x30
     pStats: ?*anyopaque, // 0x44
-    _48: [6]DWORD, // 0x48
+    _48: [6]DWORD, // 0x48 (0x5C is pStatList on 1.14d)
     pInventory: ?*Inventory, // 0x60
     _64: [6]DWORD, // 0x64
     pTimerArgs: ?*anyopaque, // 0x7C
@@ -40,7 +40,7 @@ pub const Inventory = extern struct {
 };
 
 pub const ItemData = extern struct {
-    dwQuality: DWORD, // 0x00 (7 = Unique)
+    dwQuality: DWORD, // 0x00 (7 = Unique, 6 = Rare, 5 = Set, 4 = Magic, etc.)
     dwSeed: [2]DWORD, // 0x04
     nPlayerGUID: DWORD, // 0x0C
     nModSeed: DWORD, // 0x10
@@ -48,7 +48,7 @@ pub const ItemData = extern struct {
     dwItemFlags: DWORD, // 0x18 (0x00400000=ethereal, 0x100=personalized, 0x800=socketed)
     _1C: [2]DWORD, // 0x1C
     dwActionStamp: DWORD, // 0x24
-    dwFileIndex: DWORD, // 0x28 (UniqueItems.txt row index)
+    dwFileIndex: DWORD, // 0x28 (UniqueItems.txt row index if Unique)
     dwItemLevel: DWORD, // 0x2C (ilvl)
     wItemFormat: WORD, // 0x30
     wRarePrefix: WORD, // 0x32
@@ -57,7 +57,7 @@ pub const ItemData = extern struct {
     wMagicPrefix: [3]WORD, // 0x38
     wMagicSuffix: [3]WORD, // 0x3E
     body_location: BYTE, // 0x44
-    item_location: BYTE, // 0x45 (3 = Cube)
+    item_location: BYTE, // 0x45 (3 = Cube, 0 = Inventory)
     _46: WORD, // 0x46
     bEarLevel: BYTE, // 0x48
     bVariant: BYTE, // 0x49
@@ -141,14 +141,20 @@ pub const ADDR_RECEIVE_ITEM: usize = 0x00560200;
 pub const ADDR_DROP_ITEM_GROUND: usize = 0x00555600;
 pub const ADDR_PLAY_SOUND_MAYBE: usize = 0x00553380;
 pub const ADDR_GET_UNIT_STAT: usize = 0x00625480;
+pub const ADDR_SET_UNIT_STAT: usize = 0x00627260;
 pub const ADDR_SET_ITEM_SOCKETS: usize = 0x0062BE00;
 pub const ADDR_ADD_SOCKET_ITEM: usize = 0x0063B210;
 pub const ADDR_ADD_STATS_FROM_SOCKET: usize = 0x0055C2C0;
 pub const ADDR_ATTACH_PROPERTIES: usize = 0x006276C0;
 pub const ADDR_SET_UNIT_MODE: usize = 0x00624690;
 pub const ADDR_RECALCULATE_ITEM: usize = 0x0062BED0;
+pub const ADDR_CREATE_INVENTORY: usize = 0x0063ABD0;
+pub const ADDR_REMOVE_PLAYER_ITEM: usize = 0x0055E000;
 pub const ADDR_UNIQUE_ITEMS_TABLE: usize = 0x0096C854;
 pub const ADDR_UNIQUE_ITEMS_COUNT: usize = 0x0096C858;
+pub const ADDR_GET_ITEM_MAX_SOCKETS: usize = 0x0062BC20;
+pub const ADDR_GET_ITEM_TYPE: usize = 0x00628700;
+
 
 /// Hook Packet 0x4F by updating the C2S jump table entry
 pub fn hookPacket0x4F(new_handler: *const anyopaque) bool {
@@ -176,12 +182,12 @@ pub fn sendServerMessage(pPlayer: usize, msg: []const u8, color: u8) void {
     var buf: [256]u8 = undefined;
     @memset(buf[0..256], 0);
 
-    buf[0] = 0x26; // Packet 0x26
-    buf[1] = 0x04; // System Announcement
-    buf[2] = color;
-    buf[3] = 0x00;
-    // bytes 4..7: unit_id = 0
-    buf[8] = color;
+    buf[0] = 0x26; // Packet 0x26 opcode
+    buf[1] = 0x04; // Chat type: System Announcement
+    buf[2] = 0x00; // Language (0x00 = default). Per protocol table: [2] is Language, NOT color.
+    buf[3] = 0x00; // Reserved
+    // bytes 4..7: unit_id = 0x00000000 (system sender)
+    buf[8] = color; // Text color per protocol table: [8] is the color field (e.g. 0x02=Green, 0x04=Gold)
     buf[9] = 0x00;
     buf[10] = 0x00; // Empty sender name ("\0")
 
@@ -325,6 +331,13 @@ pub fn getUnitStat(pUnit: ?*UnitAny, statId: u32, subStat: u32) u32 {
     return ptr(pUnit, statId, subStat);
 }
 
+/// Set unit stat: stdcall(pUnit, statId, value, param)
+pub fn setUnitStat(pUnit: *UnitAny, statId: u32, value: u32, param: u32) void {
+    const Fn = *const fn (*UnitAny, DWORD, DWORD, DWORD) callconv(.winapi) void;
+    const ptr: Fn = @ptrFromInt(ADDR_SET_UNIT_STAT);
+    ptr(pUnit, statId, value, param);
+}
+
 /// Set item sockets: stdcall(pItem, nSockets)
 pub fn setItemSockets(pItem: *UnitAny, nSockets: u32) void {
     const Fn = *const fn (*UnitAny, DWORD) callconv(.winapi) void;
@@ -369,9 +382,6 @@ pub fn setUnitMode(pUnit: *UnitAny, mode: u32) void {
     const ptr: Fn = @ptrFromInt(ADDR_SET_UNIT_MODE);
     ptr(pUnit, mode);
 }
-
-pub const ADDR_CREATE_INVENTORY: usize = 0x0063ABD0;
-pub const ADDR_REMOVE_PLAYER_ITEM: usize = 0x0055E000;
 
 /// Create and attach Inventory to a Unit: stdcall(pMemPool, pOwnerUnit) -> ?*Inventory
 pub fn createInventory(pMemPool: ?*anyopaque, pOwner: *UnitAny) ?*Inventory {
@@ -422,3 +432,74 @@ pub fn getUniqueItemName(fileIndex: u32) ?[:0]const u8 {
     if (len == 0) return null;
     return name_ptr[0..len :0];
 }
+
+/// Seamlessly refresh modified item on the player's client screen without desync.
+/// Sends Packet 0x9D (Action 5 = Remove) followed by Packet 0x9C (Action 1 = Add with new bitstream).
+pub fn refreshItemClient(pPlayer: *UnitAny, pItem: *UnitAny) void {
+    const pUnitData = pPlayer.pUnitData orelse return;
+    const pClient: usize = @as(*align(1) const usize, @ptrFromInt(@intFromPtr(pUnitData) + 0x9C)).*;
+    if (pClient == 0) return;
+
+    // Send Packet 0x9D (Remove from client display) via 0x0053D010
+    asm volatile (
+        \\pushl $0
+        \\pushl %[item]
+        \\movl %[player], %%edx
+        \\movl %[client], %%ecx
+        \\movl $0x0053D010, %%eax
+        \\call *%%eax
+        :
+        : [item] "r" (@intFromPtr(pItem)),
+          [player] "r" (@intFromPtr(pPlayer)),
+          [client] "r" (pClient),
+        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
+    );
+
+    // Send Packet 0x9C (Add with updated stats bitstream) via 0x0053EC20
+    asm volatile (
+        \\pushl $0
+        \\pushl %[item]
+        \\movl %[player], %%edx
+        \\movl %[client], %%ecx
+        \\movl $0x0053EC20, %%eax
+        \\call *%%eax
+        :
+        : [item] "r" (@intFromPtr(pItem)),
+          [player] "r" (@intFromPtr(pPlayer)),
+          [client] "r" (pClient),
+        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
+    );
+}
+
+/// Get maximum sockets for an item based on its ilvl, class, and ItemTypes limits (stdcall)
+pub fn getItemMaxSockets(pItem: *UnitAny) u8 {
+    const Fn = *const fn (*UnitAny) callconv(.winapi) u8;
+    const ptr: Fn = @ptrFromInt(ADDR_GET_ITEM_MAX_SOCKETS);
+    return ptr(pItem);
+}
+
+/// Get item type ID (row in ItemTypes.txt) from ItemTxt record offset 0x11E (stdcall)
+pub fn getItemType(classId: u32) i16 {
+    const Fn = *const fn (u32) callconv(.winapi) i16;
+    const ptr: Fn = @ptrFromInt(ADDR_GET_ITEM_TYPE);
+    return ptr(classId);
+}
+
+/// Call the original Blizzard 1.14d Packet 0x4F (Transmute) handler at 0x0054C7C0
+/// Fastcall: ECX = pGame, EDX = pPlayer, stack = [pPacket], [nPacketLen] (ret 8)
+pub fn callOriginalPacket0x4F(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: usize) void {
+    asm volatile (
+        \\pushl %[len]
+        \\pushl %[pkt]
+        \\movl $0x0054C7C0, %%eax
+        \\call *%%eax
+        :
+        : [len] "m" (nPacketLen),
+          [pkt] "m" (pPacket),
+          [g] "{ecx}" (pGame),
+          [p] "{edx}" (pPlayer),
+        : .{ .eax = true, .memory = true }
+    );
+}
+
+
