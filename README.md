@@ -11,6 +11,7 @@ release/
 ├── Cube_Enhance/    # 赫拉迪克方块综合增强插件（暗金重Roll、四阶灵气附魔、Ebug打孔等）
 ├── ladder_items/    # 天梯专属物品与符文之语解锁插件（23个符文之语、方块升级、暗金掉落）
 ├── rune_exchange/   # NPC 出售暗金置换高级符文插件（18#~33# 阶梯置换与全图广播）
+├── paged_stash/     # 纯服务端 20 页虚拟储藏箱插件（符文之语/插槽完整支持、20s高频存盘脱耦、无损平移）
 └── README.md        # 插件总目录索引与通用部署规范
 ```
 
@@ -23,6 +24,7 @@ release/
 | **Cube Enhance** | [Cube_Enhance/](Cube_Enhance/) | `bin/Cube_Enhance.dll`<br>`bin/Cube_Enhance.ini` | **赫拉迪克方块综合增强引擎插件**：统一事件管道 Hook 0x4F，避免多插件冲突。已完整集成：<br>1. **暗金装备全变量重 Roll**（保持 ilvl/个性化/无形，天然孔数重抽，打孔及镶嵌物安全保留）<br>2. **装备四阶随机灵气附魔**（原生 Stat 151，客户端免补丁即时显示蓝字，4 阶独立灵气池与权重）<br>3. **无形防具打孔防御增强 (Ebug Socket)**（还原经典 1.10~1.13c 无形防具方块打孔 1.5 倍防御加成） |
 | **Ladder Items** | [ladder_items/](ladder_items/) | `bin/ladder_items.dll`<br>`bin/ladder_items.ini` | **纯服务端非天梯全面解锁**：<br>1. **全部 23 个天梯专属符文之语**（精神、眼光、无限、刚毅、悔恨等）<br>2. **天梯专属方块公式**（高阶符文合成、底材升级）<br>3. **天梯专属暗金装备掉落**（格利风之眼、死亡深度、泰瑞尔等）<br>延迟内存安全覆写，零时序冲突 |
 | **Rune Exchange** | [rune_exchange/](rune_exchange/) | `bin/rune_exchange.dll`<br>`bin/rune_exchange.ini` | **NPC 出售暗金装备置换高级符文**：<br>1. 默认置换 18#~30#（可拓展至 33#），支持全难度全幕 NPC<br>2. 防刷不可回购，商店货架即时刷新，绿色系统广播提示，全动态 INI 热重载 |
+| **Paged Stash** | [paged_stash/](paged_stash/) | `bin/paged_stash.dll`<br>`bin/paged_stash.ini`<br>`bin/whitelist.txt` | **纯服务端 20 页虚拟翻页储藏箱**：<br>1. **双模快捷翻页**：支持聊天框快捷指令（`.page <N>`、`.p+`、`.p-`、`.stash`），支持大仓库常驻回城/辨识卷轴硬件按键点击翻页；<br>2. **符文之语与孔内镶嵌物原生支持**：官方二进制码流级联反序列化，完美支持“精神”剑、“韵律”盾等符文之语与插槽宝石/符文无损跨页存取与属性激活；<br>3. **影子镜像脱耦 20 秒高频存盘**：`onPreSave` 微秒级复位 Page 1，原版 `.d2s` 始终仅锚定第一页主力装备，整理大仓库零回退零抖动；<br>4. **Fail-Safe 未载入防空写与原子落盘**：`.stash.tmp` 配合 `MoveFileExA` 原子替换，数据零损坏；<br>5. **白名单与账号配额体系**：O(1) 内存哈希表秒级匹配，全链路小写规范化。 |
 
 ---
 
@@ -35,6 +37,7 @@ release/
 cd release/Cube_Enhance && zig build -Doptimize=ReleaseSafe
 cd release/ladder_items && zig build -Doptimize=ReleaseSafe
 cd release/rune_exchange && zig build -Doptimize=ReleaseSafe
+cd release/paged_stash && zig build -Doptimize=ReleaseSafe
 ```
 编译产物（`.dll`、`.pdb` 符号文件）会自动输出至各自子目录下的 `bin/` 文件夹中。
 
@@ -58,6 +61,7 @@ cd release/rune_exchange && zig build -Doptimize=ReleaseSafe
    项目在 `temp/` 目录下配套提供了自动化部署脚本，支持一键 SFTP 上传与 Pod 滚动重启：
    - `temp/deploy_cube_enhance.py`：一键部署 Cube Enhance
    - `temp/deploy_ladder.py`：一键部署 Ladder Items
+   - `temp/deploy_paged_stash.py`：一键部署 Paged Stash
    - `temp/deploy_mod.py`：通用插件部署与热更新脚本
 
 ---
@@ -68,3 +72,5 @@ cd release/rune_exchange && zig build -Doptimize=ReleaseSafe
 - [Cube Enhance 详细技术文档](Cube_Enhance/README.md)
 - [Ladder Items 详细技术文档](ladder_items/README.md)
 - [Rune Exchange 详细技术文档](rune_exchange/README.md)
+- [Paged Stash 详细技术文档与使用指南](paged_stash/README.md)
+- [Paged Stash 核心技术踩坑实录与经验备忘录](paged_stash/DEV_PITFALLS_AND_EXPERIENCE.md)

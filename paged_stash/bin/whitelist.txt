@@ -1,0 +1,11 @@
+# Paged Stash Account Whitelist (一行一个账号名，不区分大小写)
+cfwd2
+admin
+cfwmf
+cfwkc
+cfwama
+cfwbo
+cfwbh
+cfwdru
+cfwkd
+if_cfw
