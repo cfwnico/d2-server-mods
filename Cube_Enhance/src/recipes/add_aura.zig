@@ -85,10 +85,10 @@ pub fn execute(
         });
     }
 
-    // 1. Inject Stat 151 (item_aura) into target item
-    // Param: skill_id, Value: rolled_lvl
-    d2.setUnitStat(pItem, 151, rolled_lvl, aura.skill_id);
-    d2.recalculateItem(pItem);
+    // 1. Inject Stat 151 (item_aura) into target item:
+    // Writes to 0x40 child StatList (for bitstream serialization, client tooltip & .d2s save)
+    // and writes to root StatList (for character equip aura thread resolution).
+    _ = d2.setItemAura(pItem, aura.skill_id, rolled_lvl);
 
     // 2. Safely remove the two catalyst ingredients (Rune & Thawing Potion)
     d2.removePlayerItem(@ptrFromInt(ctx.pGame), ctx.player_unit, match.pRune);

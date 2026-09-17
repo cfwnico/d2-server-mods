@@ -1,15 +1,17 @@
-# Rune Exchange (暗黑破坏神 II 1.14d 符文置换特色插件)
+# Rune Exchange & Diablo Clone (暗黑破坏神 II 1.14d 交易与超级暗黑二合一插件)
 
 ## 1. 插件概述
 
-`rune_exchange` 是专为现代化暗黑破坏神 II 1.14d 服务端定制开发的纯服务端注入插件（Feature DLL）。
+`rune_exchange` 是专为现代化暗黑破坏神 II 1.14d 服务端定制开发的纯服务端注入插件（Feature DLL）。它融合了**商人暗金换符文**与**单房间超级暗黑破坏神 (Diablo Clone) 触发**两大核心交易功能，统一管理，杜绝多 DLL 冲突。
 
 ### 核心功能
 - **装备置换高级符文**：玩家将满足条件的暗金装备出售给 NPC（默认支持全部五幕可交易 NPC，如阿卡拉、法拉、奥斯曼、贾梅拉、马拉等）时，自动触发置换机制。
-- **不可回购与原生防刷**：售出的装备由引擎原生直接销毁，**绝对无法从 NPC 商店回购**，彻底杜绝刷符文漏洞。
+- **超级暗黑破坏神 (Diablo Clone) 触发**：在地狱难度商人处出售指定道具（默认 33# 符文 Zod，100% 几率）时，触发该房间超级暗黑事件，全房间广播 `"Diablo Walks the Earth"`，并替换本房间遇到的下一个暗金金怪（SuperUnique）为超级暗黑破坏神（ID 333）！
+- **单房间隔离**：DC 触发严格限定在当前游戏房间，每个房间仅触发一次，不影响全服其他房间。
+- **不可回购与原生防刷**：售出的装备/33#符文由引擎原生直接销毁，**绝对无法从 NPC 商店回购**，彻底杜绝刷取漏洞。
 - **正常结算金币**：玩家出售装备时，游戏原生金币结算流程不受影响，正常获得金币奖励。
 - **NPC 货架即时刷新**：NPC 商店页面会立即刷新出置换生成的指定随机符文（默认 18#~30#，可自由配置至 33#），供玩家在商店中正常回购。
-- **聊天栏系统提示**：置换成功后，服务器会向该玩家客户端发送一条醒目的绿色英文公告提示（例如：`[Rune Exchange] Rune #28 spawned in shop! Remember to buy it back.`），提醒玩家及时回购；若商店货架已满，则发送红色警示通知（`[Rune Exchange] Shop is full! Please buy some items to free space.`）。
+- **聊天栏系统提示**：置换成功后，服务器会向该玩家客户端发送一条醒目的绿色英文公告提示；DC 触发时向全房发送金色经典广播 `"Diablo Walks the Earth"` 并向玩家发送绿色指引。
 - **全动态热重载（Hot-Reload）**：无需重启游戏服务端进程或容器 Pod，修改 `rune_exchange.ini` 后在下一次售卖交易时立即生效（基于文件写入时间戳检测，零多余磁盘 I/O 负担）。
 - **纯服务端实现**：遵循 MODDING 规范，客户端无需安装任何补丁或修改，原版客户端即可完美兼容体验。
 
@@ -25,10 +27,11 @@ release/
     │   ├── rune_exchange.pdb          # 调试符号文件
     │   └── rune_exchange.ini          # 默认运行时配置文件
     ├── src/                           # 完整源代码目录
-    │   ├── main.zig                   # DLLMain 入口及 Packet 0x33 裸函数拦截注入
+    │   ├── main.zig                   # DLLMain 入口、0x33 裸函数拦截与怪物生成拦截
     │   ├── exchange.zig               # 置换核心逻辑、过滤检查、防刷处理与随机抽取
-    │   ├── d2engine.zig               # 1.14d 引擎内存地址、数据结构、封包及工具函数
-    │   └── config.zig                 # INI 配置文件读取、加权随机计算与热重载管理
+    │   ├── dc_core.zig                # 超级暗黑破坏神核心逻辑、房间状态追踪与怪物体型替换
+    │   ├── d2engine.zig               # 1.14d 引擎内存地址、数据结构、安全广播及工具函数
+    │   └── config.zig                 # INI 配置文件读取（支持置换与DC双配置）与热重载
     ├── build.zig                      # Zig 自动化构建工程脚本
     ├── rune_exchange.ini              # 配置文件模板
     └── README.md                      # 本文档
@@ -96,6 +99,23 @@ MaxRune=30
 31=20
 32=10
 33=5
+
+[DiabloClone]
+; Enable DC trigger (1=enable, 0=disable)
+Enable=1
+
+; Trigger item code (misc.txt code field, padded to 4 chars)
+; Default r33 = 33# Zod rune
+TriggerItemCode=r33
+
+; Trigger chance (1~100, 100=always, 0=never)
+TriggerChance=100
+
+; Required difficulty (0=Normal, 1=Nightmare, 2=Hell)
+RequiredDifficulty=2
+
+; Debug logging (1=enable, 0=disable)
+DebugLog=1
 ```
 
 ### 3.1 概率机制（加权随机算法）
@@ -304,3 +324,35 @@ zig build
 
 - [x] **【排查备忘】Linux / Wine 容器环境热更新注意事项**：
   - **排查记录**：在 Kubernetes / Wine 环境下，游戏服务端启动时通过 `mmap` 将 DLL 载入内存。直接在宿主机 `/home/cfwd2/d2mods/` 覆盖 DLL 仅解除原有磁盘 inode，容器进程仍在执行标记为 `(deleted)` 的旧内存代码。更新 DLL 后**必须执行 `kubectl rollout restart deployment/d2gs-1-14d -n realm` 重启游戏容器**，新 DLL 才会真正载入生效。
+
+- [x] **【已修复】Packet 0x26 系统消息封包偏移 `[2]` 错误写入颜色值**：
+  - **根本原因**：`sendPacketToClient` 函数在构造 Packet 0x26 封包时，将 `color` 同时写入了偏移 `[2]` 和 `[8]`。根据客户端解析规范（6.3 节），偏移 `[2..3]` 应固定为 `0x00, 0x00`，颜色字段仅位于偏移 `[8]`。虽然在当前客户端版本下未观测到明显异常，但该行为不符合封包规范，在某些客户端版本下可能导致系统消息解析异常或不显示。
+  - **修复方案**：将 `buf[2] = color` 修正为 `buf[2] = 0x00`，确保封包结构严格符合 6.3 节定义的规范。
+
+- [x] **【已加固】`sendPacketToClient` 非标准调用约定寄存器保护**：
+  - **根本原因**：底层发包函数 `0x0053B280` 使用 `EDI` 传递 `pClient` 的非标准调用约定，其内部是否保存/恢复 callee-saved 寄存器（`EBX`、`ESI`、`EBP`）未知。在某些优化级别下，若该函数内部破坏了这些寄存器，可能导致调用方的 Zig 代码行为异常。
+  - **修复方案**：在 `call` 指令前后添加 `pushal` / `popal` 指令对，保存并恢复全部 8 个通用寄存器，提供与 `Hook_SCMD_0x33` 等裸函数一致的全寄存器防护等级，彻底消除非标准调用约定下的寄存器污染风险。
+
+- [x] **【已加固】核心数据结构体编译期内存偏移全覆盖校验**：
+  - **根本原因**：此前仅对 `UnitAny.pListNext`（`0xE4`）一个字段进行了 `comptime` 偏移断言。`D2GameStrc.nDifficulty`（`0x6D`，DC 难度门控）、`ItemData.dwItemFlags`（`0x18`，不可回购标志位）等关键字段缺乏编译期校验。一旦结构体填充区（`_08`、`_20`、`_30`）的大小在重构中被意外修改，偏移错位将导致读写错误的内存地址，轻则功能失效，重则服务端崩溃。
+  - **修复方案**：为三大核心结构体新增全覆盖 `comptime` 断言共 **12 条**：`UnitAny` 校验 `dwType`、`dwTxtFileNo`、`dwUnitId`、`dwMode`、`pUnitData`、`pInventory`、`pListNext` 共 7 处；`ItemData` 校验 `dwQuality`、`dwItemFlags`、`pOwnerInventory`、`pNextItem` 共 4 处；`D2GameStrc` 校验 `nDifficulty` 1 处。任何偏移不一致将在编译阶段即时报错，杜绝运行时隐患。
+
+- [x] **【已修复】DC 状态注册表满载时静默覆盖活跃房间状态**：
+  - **根本原因**：`dc_core.zig` 中 DC 状态注册表（`registry[64]`）在所有 64 个槽位用满后，`getOrCreateState` 无条件强制覆盖 `registry[0]`，导致索引 0 处可能仍活跃的房间（如已触发 DC 但怪物尚未刷出）的状态被静默销毁，理论上可在该房间重复触发 DC。此外，游戏结束后对应的槽位永远不会被标记为 `used = false`，长时间运行的服务端中所有槽位会被永久占满。
+  - **修复方案**：为 `GameDCState` 新增 `last_access` 字段（单调递增计数器），在每次 `getOrCreateState` 调用时更新。当注册表满载时改用 **LRU（最近最少使用）淘汰策略**，遍历全部槽位找出 `last_access` 最小（最久未活跃）的条目进行回收，并输出警告日志记录被淘汰的房间 Token 和槽位索引，确保始终优先淘汰最可能已结束的房间。
+
+- [x] **【已修复】`callOrigHandler` 硬编码地址跳过链式 Hook 链**：
+  - **根本原因**：`exchange.zig` 中 `callOrigHandler` 固定调用暴雪原版地址 `0x0054BB20`（`ADDR_ORIG_SCMD_0x33`），绕过了 `Hook_SCMD_0x33` 建立的链式 Hook 机制（`g_next_sell_handler`）。在多 DLL 插件并存环境下（如 `rune_exchange.dll` 与其他售卖拦截插件同时加载），若另一个 DLL 先于本插件 Hook 了 Packet 0x33 分发表，`g_next_sell_handler` 将指向该 DLL 的处理函数而非 `0x0054BB20`。本插件在触发符文置换或 DC 时直接跳过中间 DLL 的 Hook，可能导致其他插件的售卖逻辑（如统计、日志、反作弊）被完全绕过。
+  - **修复方案**：将 `callOrigHandler` 的调用目标从硬编码 `ADDR_ORIG_SCMD_0x33` 改为 `g_next_sell_handler`，确保沿 Hook 链正确转发。在单 DLL 环境下行为不变（`g_next_sell_handler` 默认值即为 `0x0054BB20`），在多 DLL 环境下则正确尊重链式 Hook 顺序。
+
+- [x] **【已修复】`TriggerChance=0` 被强制覆写为 1%**：
+  - **根本原因**：`config.zig` 强制将 `TriggerChance=0` 改为 1，导致用户无法完全禁用 DC 概率触发。而 `dc_core.rollChance` 已正确处理 0% 情况（`if (pct == 0) return false`）。
+  - **修复方案**：移除强制覆写行，仅保留上限 100 的边界钳位。`TriggerChance=0` 现在正确表示永不触发。
+
+- [x] **【已修复】INI 配置文件缺少 `[DiabloClone]` 段**：
+  - **根本原因**：`rune_exchange.ini` 仅包含 `[Settings]` 和 `[RuneWeights]` 两段，用户无法通过 INI 修改 DC 配置（触发概率、道具、难度等）。
+  - **修复方案**：在 INI 模板和 README 第 3 节配置示例中补全 `[DiabloClone]` 段，包含 `Enable`、`TriggerItemCode`、`TriggerChance`、`RequiredDifficulty`、`DebugLog` 共 5 个配置项。
+
+- [x] **【已优化】日志系统无缓冲写入与文件句柄泄漏**：
+  - **根本原因**：每次 `logMsg` 调用均直接执行 `SetFilePointer` + `WriteFile` 系统调用（无缓冲），单次交易处理中 3~5 条日志消息产生等量的磁盘 I/O 操作。在高频交易场景下（多玩家同时售卖），密集的系统调用造成性能瓶颈。此外，日志文件句柄 `g_log_handle` 在 DLL 生命周期内永不调用 `CloseHandle` 关闭；`logMsg` 在 `CRITICAL_SECTION` 临界区内部被多次调用，文件 I/O 阻塞延长了锁持有时间，降低了并发性能。
+  - **修复方案**：引入 4KB 内存写缓冲区（`g_log_buf`），`logMsg` 仅将格式化消息追加到缓冲区（纯内存操作），当缓冲区接近满载时自动触发刷盘。在 `onSellPacket` 和 `onSuperUniqueSpawnCheck` 的退出路径添加 `defer flushLogBuffer()` 批量写入，将每次交易的磁盘 I/O 从 3~5 次降至 1 次。新增 `closeLog()` 函数在 `DllMain(DLL_PROCESS_DETACH)` 中调用，确保 DLL 卸载时刷盘并正确关闭文件句柄。初始化阶段的日志消息也在 `DLL_PROCESS_ATTACH` 末尾显式刷盘。

@@ -40,6 +40,11 @@ pub const PageData = struct {
 pub const PlayerSession = struct {
     used: bool = false,
     stash_loaded: bool = false,
+    is_dirty: bool = false,
+    is_stash_open: bool = false,
+    stash_guid: u32 = 0,
+    stash_x: u32 = 0,
+    stash_y: u32 = 0,
     player_guid: u32 = 0,
     last_game_ptr: usize = 0,
     last_player_ptr: usize = 0,
@@ -103,7 +108,7 @@ pub fn getOrCreateSession(pPlayer: *d2.UnitAny, pGame: ?*anyopaque) *PlayerSessi
         if (s.used and (s.player_guid == guid or (name_slice.len > 0 and std.mem.eql(u8, std.mem.sliceTo(&s.char_name, 0), name_slice)))) {
             // Check if game or player pointer changed -> new game session!
             const is_new_game = (game_ptr != 0 and s.last_game_ptr != 0 and s.last_game_ptr != game_ptr) or
-                                (s.last_player_ptr != player_ptr) or
+                                (s.last_player_ptr != 0 and s.last_player_ptr != player_ptr) or
                                 (client_ptr != 0 and s.last_client_ptr != 0 and s.last_client_ptr != client_ptr);
 
             if (is_new_game) {
@@ -123,10 +128,16 @@ pub fn getOrCreateSession(pPlayer: *d2.UnitAny, pGame: ?*anyopaque) *PlayerSessi
                 s.current_page = 1;
                 s.is_swapping = false;
                 s.stash_loaded = false;
+                s.is_dirty = false;
+                s.is_stash_open = false;
+                s.stash_guid = 0;
+                s.stash_x = 0;
+                s.stash_y = 0;
                 for (&s.pages) |*p| {
                     p.count = 0;
                 }
-            } else {
+            }
+ else {
                 if (game_ptr != 0 and s.last_game_ptr == 0) s.last_game_ptr = game_ptr;
                 if (client_ptr != 0 and s.last_client_ptr == 0) s.last_client_ptr = client_ptr;
             }
@@ -160,7 +171,43 @@ pub fn getOrCreateSession(pPlayer: *d2.UnitAny, pGame: ?*anyopaque) *PlayerSessi
         }
     }
 
-    return &g_sessions[0];
+    // All slots full — evict least recently active session
+    d2.logMsg("CRITICAL: All {d} session slots full! Evicting least recently active session.", .{MAX_SESSIONS});
+    var evict_idx: usize = 0;
+    var evict_tick: u32 = 0xFFFFFFFF;
+    var si: usize = 0;
+    while (si < MAX_SESSIONS) : (si += 1) {
+        // Prefer evicting sessions no longer in a game
+        if (g_sessions[si].last_game_ptr == 0) {
+            evict_idx = si;
+            break;
+        }
+        if (g_sessions[si].last_turn_tick < evict_tick) {
+            evict_tick = g_sessions[si].last_turn_tick;
+            evict_idx = si;
+        }
+    }
+    const evicted = &g_sessions[evict_idx];
+    d2.logMsg("Evicting session for player {s} (guid=0x{X:08})", .{
+        std.mem.sliceTo(&evicted.char_name, 0),
+        evicted.player_guid,
+    });
+    evicted.* = PlayerSession{
+        .used = true,
+        .stash_loaded = false,
+        .player_guid = guid,
+        .last_game_ptr = game_ptr,
+        .last_player_ptr = player_ptr,
+        .last_client_ptr = client_ptr,
+        .current_page = 1,
+        .last_turn_tick = 0,
+        .is_swapping = false,
+    };
+    for (&evicted.pages) |*p| {
+        p.count = 0;
+    }
+    updateAccountAndQuota(pPlayer, evicted);
+    return evicted;
 }
 
 fn updateAccountAndQuota(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
@@ -197,6 +244,35 @@ pub fn cleanupSession(player_guid: u32) void {
     }
 }
 
+/// Check if the player is currently in town and interacting with the Stash chest
+pub fn isPlayerAtStash(pPlayer: *d2.UnitAny, s: *PlayerSession) bool {
+    if (!g_config.require_stash_open) return true;
+    if (!s.is_stash_open) return false;
+
+    // 1. Town Check (dwMode 5 = Town Neutral, 6 = Town Walk)
+    if (pPlayer.dwMode != 5 and pPlayer.dwMode != 6) {
+        s.is_stash_open = false;
+        return false;
+    }
+
+    // 2. Proximity Check (player must be within 5 tiles/yards of the stash)
+    if (d2.getPlayerPos(pPlayer)) |pos| {
+        const px: u32 = pos.x;
+        const py: u32 = pos.y;
+        const dx = if (px > s.stash_x) px - s.stash_x else s.stash_x - px;
+        const dy = if (py > s.stash_y) py - s.stash_y else s.stash_y - py;
+        if (dx > 5 or dy > 5) {
+            s.is_stash_open = false;
+            return false;
+        }
+    } else {
+        s.is_stash_open = false;
+        return false;
+    }
+
+    return true;
+}
+
 pub fn turnPage(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, delta: i32) void {
     if (!g_config.enabled) return;
 
@@ -204,6 +280,16 @@ pub fn turnPage(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, delta: i32) void {
     if (!s.stash_loaded) {
         loadStashFile(pGame, pPlayer, s);
     }
+    if (s.max_pages > 1 and g_config.enable_pinned_scrolls) {
+        pinned.ensurePinnedScrolls(pGame, pPlayer);
+    }
+
+    // 0. Stash open check
+    if (!isPlayerAtStash(pPlayer, s)) {
+        d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] You must open your stash chest before using this command.", 0x02);
+        return;
+    }
+
     const now = d2.getTick();
 
     // 1. Cooldown check (Anti-Macro)
@@ -221,8 +307,8 @@ pub fn turnPage(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, delta: i32) void {
         return;
     }
 
-    // 3. Trading / NPC Shop check
-    if (pPlayer.dwMode == 0) {
+    // 3. Trading / NPC Shop check (must be Town Neutral or Town Walk)
+    if (pPlayer.dwMode != 5 and pPlayer.dwMode != 6) {
         d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] Cannot change page while interacting.", 0x02);
         return;
     }
@@ -270,6 +356,45 @@ pub fn jumpToPage(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, target_page: u32) vo
     if (!s.stash_loaded) {
         loadStashFile(pGame, pPlayer, s);
     }
+    if (s.max_pages > 1 and g_config.enable_pinned_scrolls) {
+        pinned.ensurePinnedScrolls(pGame, pPlayer);
+    }
+
+    // 0. Stash open check
+    if (!isPlayerAtStash(pPlayer, s)) {
+        d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] You must open your stash chest before using this command.", 0x02);
+        return;
+    }
+
+    const now = d2.getTick();
+
+    // 1. Cooldown check (Anti-Macro)
+    if (s.last_turn_tick != 0 and now >= s.last_turn_tick) {
+        if (now - s.last_turn_tick < g_config.cooldown_ms) {
+            d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] Slow down, page turning is on cooldown.", 0x02);
+            return;
+        }
+    }
+
+    // 2. Cursor item check (Strict Anti-Duplication)
+    const pInv = pPlayer.pInventory orelse return;
+    if (pInv.pCursorItem != null) {
+        d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] Please put down the item on your cursor first!", 0x02);
+        return;
+    }
+
+    // 3. Trading / NPC Shop check (must be Town Neutral or Town Walk)
+    if (pPlayer.dwMode != 5 and pPlayer.dwMode != 6) {
+        d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] Cannot change page while interacting.", 0x02);
+        return;
+    }
+
+    // 4. Concurrency lock
+    if (s.is_swapping) return;
+    s.is_swapping = true;
+    defer s.is_swapping = false;
+
+    // 5. Account quota check
     if (s.max_pages <= 1) {
         d2.sendServerMessage(@intFromPtr(pPlayer), "[Stash] Expanded stash is not unlocked for this account.", 0x02);
         return;
@@ -289,11 +414,13 @@ pub fn jumpToPage(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, target_page: u32) vo
         return;
     }
 
-    const delta = @as(i32, @intCast(target_page)) - @as(i32, @intCast(s.current_page));
-    turnPage(pGame, pPlayer, delta);
+    executePageSwap(pGame, pPlayer, s, target_page);
+    s.last_turn_tick = d2.getTick();
 }
 
 fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, new_page: u32) void {
+    // pGame is accepted for API consistency but not needed for in-memory page swap operations.
+    // Future extensions (e.g., spawning items on page turn) may use it.
     _ = pGame;
     const old_page = s.current_page;
     if (old_page == new_page) return;
@@ -328,7 +455,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
                 x = path.xPos;
                 y = path.yPos;
             }
-            d2.logMsg("Item #{d}: ID=0x{X:08} class={d} body_loc={d} item_loc={d} game_page={d} node_page={d} pos=({d},{d}) isStash={}", .{
+            d2.logDebug("Item #{d}: ID=0x{X:08} class={d} body_loc={d} item_loc={d} game_page={d} node_page={d} pos=({d},{d}) isStash={}", .{
                 scan_idx,
                 item.dwUnitId,
                 item.dwTxtFileNo,
@@ -341,7 +468,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
                 d2.isStashItem(item),
             });
         }
-        if (d2.isStashItem(item)) {
+        if (d2.isStashItem(item) and !pinned.isPinnedScroll(item)) {
             if (item.pPath) |path| {
                 if (remove_count < 48) {
                     items_to_remove[remove_count] = StoredItem{
@@ -354,6 +481,10 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
             }
         }
         curr = next;
+    }
+
+    if (remove_count >= 48) {
+        d2.logMsg("WARNING: Page {d} has 48+ stash items, excess items were NOT tracked for save!", .{old_page});
     }
 
     // 2. Hide from client screen and unlink from server inventory
@@ -380,6 +511,12 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
             if (d2.placeItem(pInv, st.pItem, st.x, st.y, 4)) {
                 d2.sendItemAddPacket(pPlayer, st.pItem);
                 restored_count += 1;
+            } else if (placeItemFallback(pInv, st.pItem)) {
+                d2.sendItemAddPacket(pPlayer, st.pItem);
+                restored_count += 1;
+                d2.logMsg("executePageSwap: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+                    st.pItem.dwUnitId, st.x, st.y,
+                });
             } else {
                 d2.logMsg("Warning: Failed to place item 0x{X:08} to page {d} at ({d},{d})", .{
                     st.pItem.dwUnitId, new_page, st.x, st.y,
@@ -390,6 +527,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
     }
 
     // 5. Persist stash to disk
+    s.is_dirty = true;
     if (s.stash_loaded) {
         saveStashFile(pPlayer, s);
     }
@@ -406,9 +544,28 @@ fn getNextItem(pItem: *d2.UnitAny) ?*d2.UnitAny {
     return pItemData.pNextItem;
 }
 
-var s_saving_player: ?*d2.UnitAny = null;
-var s_saving_orig_page: u32 = 1;
-var s_saving_is_exit: bool = false;
+threadlocal var s_saving_player: ?*d2.UnitAny = null;
+threadlocal var s_saving_orig_page: u32 = 1;
+threadlocal var s_saving_is_exit: bool = false;
+
+/// Called right after PlayerJoin loads the player into the game
+pub fn onPlayerJoin(pGame: usize, pPlayer: usize) callconv(.c) void {
+    if (pGame == 0 or pPlayer == 0) return;
+    const pPlayerUnit: *d2.UnitAny = @ptrFromInt(pPlayer);
+    d2.logMsg("onPlayerJoin: Player 0x{X:08} joined game", .{pPlayer});
+
+    const s = getOrCreateSession(pPlayerUnit, @ptrFromInt(pGame));
+    if (!s.stash_loaded) {
+        loadStashFile(@ptrFromInt(pGame), pPlayerUnit, s);
+    }
+    if (s.max_pages > 1) {
+        if (g_config.enable_pinned_scrolls) {
+            pinned.ensurePinnedScrolls(@ptrFromInt(pGame), pPlayerUnit);
+        } else {
+            pinned.removePinnedScrollsIfDisabled(pPlayerUnit);
+        }
+    }
+}
 
 /// Called right before SaveToFileBnet serializes the player into .d2s
 pub fn onPreSave(pPlayer: ?*d2.UnitAny, is_exit: u32) callconv(.c) void {
@@ -420,7 +577,7 @@ pub fn onPreSave(pPlayer: ?*d2.UnitAny, is_exit: u32) callconv(.c) void {
     s_saving_is_exit = (is_exit != 0);
 
     const s = getSession(player) orelse return;
-    d2.logMsg("PreSave: Player {s} saving (is_exit={d}, current_page={d})", .{
+    d2.logDebug("PreSave: Player {s} saving (is_exit={d}, current_page={d})", .{
         std.mem.sliceTo(&s.char_name, 0),
         is_exit,
         s.current_page,
@@ -430,13 +587,16 @@ pub fn onPreSave(pPlayer: ?*d2.UnitAny, is_exit: u32) callconv(.c) void {
         // Player is currently on Page > 1!
         // Temporarily swap pInv back to Page 1 so Blizzard's serializer saves Page 1 into .d2s!
         s_saving_orig_page = s.current_page;
-        d2.logMsg("PreSave: Player {s} on Page {d}, swapping to Page 1 for save", .{
+        d2.logDebug("PreSave: Player {s} on Page {d}, swapping to Page 1 for save", .{
             std.mem.sliceTo(&s.char_name, 0),
             s.current_page,
         });
         swapMemoryToPage1(player, s);
         s.current_page = 1;
     }
+
+    // Temporarily unlink pinned scrolls so Blizzard's serializer never writes them to .d2s!
+    pinned.unlinkPinnedScrollsForSave(player);
 
     // Persist Pages 2..max_pages to .stash file!
     if (s.stash_loaded) {
@@ -453,12 +613,18 @@ pub fn onPostSave() callconv(.c) void {
     const is_exit = s_saving_is_exit;
     s_saving_is_exit = false;
 
+    // If player is still in-game, re-link the pinned scrolls into pInv
+    if (!is_exit) {
+        pinned.relinkPinnedScrollsAfterSave(player);
+    }
+
     const s = getSession(player) orelse return;
 
     if (is_exit) {
-        d2.logMsg("PostSave: Player {s} exited game (is_exit=1). Kept on Page 1, reset session.", .{
+        d2.logMsg("PostSave: Player {s} exited game (is_exit=1). Releasing session slot.", .{
             std.mem.sliceTo(&s.char_name, 0),
         });
+        s.used = false;
         s.current_page = 1;
         s.is_swapping = false;
         s.last_game_ptr = 0;
@@ -472,12 +638,32 @@ pub fn onPostSave() callconv(.c) void {
     const orig_page = s_saving_orig_page;
     if (orig_page == 1) return;
 
-    d2.logMsg("PostSave: Autosave done. Swapping player {s} back to Page {d}", .{
+    d2.logDebug("PostSave: Autosave done. Swapping player {s} back to Page {d}", .{
         std.mem.sliceTo(&s.char_name, 0),
         orig_page,
     });
     swapMemoryFromPage1To(player, s, orig_page);
     s.current_page = orig_page;
+}
+
+/// Fallback position scan: try all valid positions in the 6x8 stash grid.
+/// Called when placeItem at the original position fails during pre/post-save swaps.
+fn placeItemFallback(pInv: *d2.Inventory, pItem: *d2.UnitAny) bool {
+    const dims = d2.getItemDimensions(pItem);
+    var fy: u32 = 0;
+    while (fy + dims.h <= 8) : (fy += 1) {
+        var fx: u32 = 0;
+        while (fx + dims.w <= 6) : (fx += 1) {
+            if (d2.placeItem(pInv, pItem, fx, fy, 4)) {
+                if (pItem.pPath) |path| {
+                    path.xPos = fx;
+                    path.yPos = fy;
+                }
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 pub fn swapMemoryToPage1(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
@@ -491,7 +677,7 @@ pub fn swapMemoryToPage1(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
     var curr = pInv.pFirstItem;
     while (curr) |item| {
         const next = getNextItem(item);
-        if (d2.isStashItem(item)) {
+        if (d2.isStashItem(item) and !pinned.isPinnedScroll(item)) {
             if (item.pPath) |path| {
                 if (curr_count < 48) {
                     curr_items[curr_count] = StoredItem{
@@ -506,19 +692,27 @@ pub fn swapMemoryToPage1(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
         }
         curr = next;
     }
+    if (curr_count >= 48) {
+        d2.logMsg("WARNING: swapMemoryToPage1 page {d} has 48+ stash items, excess items were NOT tracked!", .{curr_page});
+    }
     if (curr_page <= MAX_PAGES) {
         s.pages[curr_page].count = curr_count;
         @memcpy(s.pages[curr_page].items[0..curr_count], curr_items[0..curr_count]);
     }
 
-    // 2. Put Page 1 items back into pInv
+    // 2. Put Page 1 items back into pInv (with fallback position scan on failure)
     const p1 = &s.pages[1];
     var placed_p1: usize = 0;
     for (p1.items[0..p1.count]) |st| {
         if (d2.placeItem(pInv, st.pItem, st.x, st.y, 4)) {
             placed_p1 += 1;
+        } else if (placeItemFallback(pInv, st.pItem)) {
+            placed_p1 += 1;
+            d2.logMsg("swapMemoryToPage1: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+                st.pItem.dwUnitId, st.x, st.y,
+            });
         } else {
-            d2.logMsg("Warning: swapMemoryToPage1 failed to place item 0x{X:08} at ({d},{d})", .{
+            d2.logMsg("CRITICAL: swapMemoryToPage1 failed to place item 0x{X:08} at ({d},{d}), all fallback positions full!", .{
                 st.pItem.dwUnitId, st.x, st.y,
             });
         }
@@ -534,20 +728,28 @@ pub fn swapMemoryFromPage1To(pPlayer: *d2.UnitAny, s: *PlayerSession, target_pag
     var curr = pInv.pFirstItem;
     while (curr) |item| {
         const next = getNextItem(item);
-        if (d2.isStashItem(item)) {
+        if (d2.isStashItem(item) and !pinned.isPinnedScroll(item)) {
             _ = d2.removeItem(pInv, item);
         }
         curr = next;
     }
 
-    // 2. Put target_page items back into pInv
+    // 2. Put target_page items back into pInv (with fallback + client desync protection)
     const pt = &s.pages[target_page];
     var placed_pt: usize = 0;
     for (pt.items[0..pt.count]) |st| {
         if (d2.placeItem(pInv, st.pItem, st.x, st.y, 4)) {
             placed_pt += 1;
+        } else if (placeItemFallback(pInv, st.pItem)) {
+            placed_pt += 1;
+            d2.logMsg("swapMemoryFromPage1To: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+                st.pItem.dwUnitId, st.x, st.y,
+            });
         } else {
-            d2.logMsg("Warning: swapMemoryFromPage1To failed to place item 0x{X:08} at ({d},{d})", .{
+            // Item can't be placed anywhere — send client remove packet to prevent desync
+            // (client thinks this item is visible, but server pInv doesn't have it)
+            d2.sendItemRemovePacket(pPlayer, st.pItem);
+            d2.logMsg("CRITICAL: swapMemoryFromPage1To failed to place item 0x{X:08} at ({d},{d}), sent remove packet to client", .{
                 st.pItem.dwUnitId, st.x, st.y,
             });
         }
@@ -587,6 +789,13 @@ fn getStashFilePath(buf: []u8, s: *const PlayerSession, is_tmp: bool) ?[*:0]cons
 pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
     if (!s.stash_loaded) {
         d2.logMsg("saveStashFile: stash not loaded yet, aborting save to protect data", .{});
+        return;
+    }
+
+    if (!s.is_dirty) {
+        d2.logDebug("saveStashFile: stash not dirty for player {s}, skipping save", .{
+            std.mem.sliceTo(&s.char_name, 0),
+        });
         return;
     }
 
@@ -630,9 +839,14 @@ pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
     var p_idx: u32 = 2;
     while (p_idx <= s.max_pages and p_idx <= MAX_PAGES) : (p_idx += 1) {
         const page = &s.pages[p_idx];
+        // Pre-count non-pinned items so header matches actual serialized count
+        var real_item_count: u32 = 0;
+        for (page.items[0..page.count]) |st| {
+            if (!pinned.isPinnedScroll(st.pItem)) real_item_count += 1;
+        }
         const page_hdr = StashPageHeader{
             .page_num = p_idx,
-            .item_count = @intCast(page.count),
+            .item_count = real_item_count,
         };
         if (!d2.writeFile(hFile, std.mem.asBytes(&page_hdr))) {
             d2.logMsg("saveStashFile: failed to write page {d} header", .{p_idx});
@@ -641,6 +855,7 @@ pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
         }
 
         for (page.items[0..page.count]) |st| {
+            if (pinned.isPinnedScroll(st.pItem)) continue;
             var item_buf: [2048]u8 = undefined;
             const bytes_written = d2.serializeItem(st.pItem, &item_buf, @intCast(item_buf.len));
             if (bytes_written <= 0) {
@@ -677,6 +892,7 @@ pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
 
     // Atomic Replace
     if (d2.moveFile(tmp_path, stash_path)) {
+        s.is_dirty = false;
         d2.logMsg("saveStashFile: Successfully saved {d} items across pages 2..{d} to {s}", .{
             total_items_saved, s.max_pages, stash_path,
         });
@@ -703,6 +919,7 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
     if (hFile == null) {
         d2.logMsg("loadStashFile: No .stash file at {s} (fresh stash)", .{stash_path});
         s.stash_loaded = true;
+        s.is_dirty = false;
         return;
     }
     defer d2.closeHandle(hFile.?);
@@ -711,11 +928,13 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
     const hdr_read = d2.readFile(hFile.?, std.mem.asBytes(&hdr)) orelse {
         d2.logMsg("loadStashFile: failed to read header", .{});
         s.stash_loaded = true;
+        s.is_dirty = false;
         return;
     };
     if (hdr_read < @sizeOf(StashHeader)) {
         d2.logMsg("loadStashFile: header too short ({d} bytes)", .{hdr_read});
         s.stash_loaded = true;
+        s.is_dirty = false;
         return;
     }
 
@@ -838,6 +1057,9 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
                         };
                         s.pages[page_num].count = cnt + 1;
                         total_items_loaded += 1;
+                    } else {
+                        d2.logMsg("loadStashFile: Page {d} full (>= 48 items), freeing excess item 0x{X:08}", .{ page_num, item.dwUnitId });
+                        d2.removeItemAndFree(game, item);
                     }
                 } else {
                     d2.logMsg("loadStashFile: loadItemUnit failed on page {d} at ({d},{d})", .{
@@ -850,6 +1072,7 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
     }
 
     s.stash_loaded = true;
+    s.is_dirty = false;
     d2.logMsg("loadStashFile: Successfully loaded {d} items across pages 2..{d} for {s}", .{
         total_items_loaded, s.max_pages, std.mem.sliceTo(&s.char_name, 0),
     });

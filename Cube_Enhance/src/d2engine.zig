@@ -9,7 +9,7 @@ pub const BOOL = i32;
 pub const UnitAny = extern struct {
     dwType: DWORD, // 0x00 (0=player, 1=monster/npc, 4=item)
     dwTxtFileNo: DWORD, // 0x04 (class ID)
-    _08: DWORD, // 0x08
+    pMemPool: ?*anyopaque, // 0x08 (memory pool pointer)
     dwUnitId: DWORD, // 0x0C (GUID)
     dwMode: DWORD, // 0x10
     pUnitData: ?*anyopaque, // 0x14 (if type==4 -> ItemData, if type==0 -> PlayerData)
@@ -24,6 +24,28 @@ pub const UnitAny = extern struct {
     pInventory: ?*Inventory, // 0x60
     _64: [6]DWORD, // 0x64
     pTimerArgs: ?*anyopaque, // 0x7C
+};
+
+pub const StatEntry = extern struct {
+    param: WORD, // 0x00
+    statId: WORD, // 0x02
+    value: i32, // 0x04
+};
+
+pub const StatList = extern struct {
+    pMemPool: ?*anyopaque, // 0x00
+    _04: DWORD, // 0x04
+    unitType: DWORD, // 0x08
+    unitId: DWORD, // 0x0C
+    dwFlags: DWORD, // 0x10 (0x40 = base properties list)
+    nState: DWORD, // 0x14 (0 = base)
+    _18: [3]DWORD, // 0x18..0x23
+    pStatArray: ?[*]StatEntry, // 0x24
+    wStatCount: i16, // 0x28
+    wStatCapacity: i16, // 0x2A
+    pNextStatList: ?*anyopaque, // 0x2C
+    _30: DWORD, // 0x30
+    pParentList: ?*anyopaque, // 0x34
 };
 
 pub const Inventory = extern struct {
@@ -133,6 +155,7 @@ pub const PAGE_EXECUTE_READWRITE: u32 = 0x40;
 pub const ADDR_PACKET_TABLE_0x4F: usize = 0x006E0F90;
 pub const ADDR_ORIG_SCMD_0x4F: usize = 0x0054C7C0;
 pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280;
+pub const ADDR_SEND_ITEM_ADD: usize = 0x0053ED50; // Packet 0x9C Action 4 (Add to container/cube)
 pub const ADDR_ITEMS_REMOVE_AND_FREE: usize = 0x00557FD0;
 pub const ADDR_SPAWN_ITEM_WITH_STRUCT: usize = 0x00558D90;
 pub const ADDR_GET_ITEM_CLASSID_BY_CODE: usize = 0x00633680;
@@ -154,6 +177,10 @@ pub const ADDR_UNIQUE_ITEMS_TABLE: usize = 0x0096C854;
 pub const ADDR_UNIQUE_ITEMS_COUNT: usize = 0x0096C858;
 pub const ADDR_GET_ITEM_MAX_SOCKETS: usize = 0x0062BC20;
 pub const ADDR_GET_ITEM_TYPE: usize = 0x00628700;
+pub const ADDR_STATLIST_GET_STATLIST: usize = 0x006257D0;
+pub const ADDR_STATLIST_ALLOC: usize = 0x006251F0;
+pub const ADDR_STATLIST_ATTACH: usize = 0x00626E10;
+pub const ADDR_STATLIST_SET_STAT: usize = 0x00627150;
 
 
 /// Hook Packet 0x4F by updating the C2S jump table entry
@@ -338,6 +365,88 @@ pub fn setUnitStat(pUnit: *UnitAny, statId: u32, value: u32, param: u32) void {
     ptr(pUnit, statId, value, param);
 }
 
+/// Get StatList from Unit: stdcall(pUnit, nState, dwFlags) -> ?*anyopaque
+pub fn getStatList(pUnit: *UnitAny, nState: u32, dwFlags: u32) ?*anyopaque {
+    const Fn = *const fn (*UnitAny, DWORD, DWORD) callconv(.winapi) ?*anyopaque;
+    const ptr: Fn = @ptrFromInt(ADDR_STATLIST_GET_STATLIST);
+    return ptr(pUnit, nState, dwFlags);
+}
+
+/// Allocate StatList: stdcall(pMemPool, dwFlags, nState, unitType, unitId) -> ?*anyopaque
+pub fn allocStatList(pMemPool: ?*anyopaque, dwFlags: u32, nState: u32, unitType: u32, unitId: u32) ?*anyopaque {
+    const Fn = *const fn (?*anyopaque, DWORD, DWORD, DWORD, DWORD) callconv(.winapi) ?*anyopaque;
+    const ptr: Fn = @ptrFromInt(ADDR_STATLIST_ALLOC);
+    return ptr(pMemPool, dwFlags, nState, unitType, unitId);
+}
+
+/// Attach StatList to Unit: stdcall(pUnit, pStatList, bUpdate) -> void
+pub fn attachStatList(pUnit: *UnitAny, pStatList: *anyopaque, bUpdate: u32) void {
+    const Fn = *const fn (*UnitAny, *anyopaque, DWORD) callconv(.winapi) void;
+    const ptr: Fn = @ptrFromInt(ADDR_STATLIST_ATTACH);
+    ptr(pUnit, pStatList, bUpdate);
+}
+
+/// Set stat on a specific StatList: stdcall(pStatList, statId, value, param) -> void
+pub fn setStatListStat(pStatList: *anyopaque, statId: u32, value: u32, param: u32) void {
+    const Fn = *const fn (*anyopaque, DWORD, DWORD, DWORD) callconv(.winapi) void;
+    const ptr: Fn = @ptrFromInt(ADDR_STATLIST_SET_STAT);
+    ptr(pStatList, statId, value, param);
+}
+
+/// Ensure the item has its base properties StatList (flags 0x40).
+/// This StatList is what Blizzard's item serializer (0x006313E0) reads to build Packet 0x9C bitstream
+/// and to save the item into the player's .d2s save file.
+pub fn ensureItemStatList0x40(pItem: *UnitAny) ?*anyopaque {
+    if (getStatList(pItem, 0, 0x40)) |pList| {
+        return pList;
+    }
+    const pMemPool = pItem.pMemPool orelse return null;
+    const pNewList = allocStatList(pMemPool, 0x40, 0, pItem.dwType, pItem.dwUnitId) orelse return null;
+    attachStatList(pItem, pNewList, 1);
+    return pNewList;
+}
+
+/// Set item aura (Stat 151):
+/// 1. Finds and clears any existing Stat 151 (to prevent duplicates if rerolling aura).
+/// 2. Sets Stat 151 on the 0x40 child StatList (for bitstream serialization, client tooltip display, and .d2s save).
+/// 3. Sets Stat 151 on root pStats (for runtime in-game stat resolution).
+/// 4. Ensures the item is marked as Identified (so magical stats are visible on client).
+pub fn setItemAura(pItem: *UnitAny, skill_id: u32, level: u32) bool {
+    const pRawList = ensureItemStatList0x40(pItem) orelse return false;
+
+    // Check if there are existing Stat 151 entries on the 0x40 StatList and clear them
+    const pStatList: *StatList = @ptrCast(@alignCast(pRawList));
+    var old_params: [8]u16 = undefined;
+    var old_count: usize = 0;
+    if (pStatList.pStatArray) |entries| {
+        const count: usize = if (pStatList.wStatCount > 0) @intCast(pStatList.wStatCount) else 0;
+        for (0..count) |i| {
+            if (entries[i].statId == 151 and old_count < old_params.len) {
+                old_params[old_count] = entries[i].param;
+                old_count += 1;
+            }
+        }
+    }
+    for (old_params[0..old_count]) |old_param| {
+        setStatListStat(pRawList, 151, 0, old_param);
+        setUnitStat(pItem, 151, 0, old_param);
+    }
+
+    // Set new aura on 0x40 child StatList (enables Packet 0x9C tooltip and .d2s bitstream serialization)
+    setStatListStat(pRawList, 151, level, skill_id);
+
+    // Set on root StatList (enables character equip aura thread resolution)
+    setUnitStat(pItem, 151, level, skill_id);
+
+    // Mark as Identified if ItemData is present
+    if (pItem.pUnitData) |pData| {
+        const pItemData: *ItemData = @ptrCast(@alignCast(pData));
+        pItemData.dwItemFlags |= 0x00000010; // ITEMFLAG_IDENTIFIED
+    }
+
+    return true;
+}
+
 /// Set item sockets: stdcall(pItem, nSockets)
 pub fn setItemSockets(pItem: *UnitAny, nSockets: u32) void {
     const Fn = *const fn (*UnitAny, DWORD) callconv(.winapi) void;
@@ -433,35 +542,52 @@ pub fn getUniqueItemName(fileIndex: u32) ?[:0]const u8 {
     return name_ptr[0..len :0];
 }
 
-/// Seamlessly refresh modified item on the player's client screen without desync.
-/// Sends Packet 0x9D (Action 5 = Remove) followed by Packet 0x9C (Action 1 = Add with new bitstream).
-pub fn refreshItemClient(pPlayer: *UnitAny, pItem: *UnitAny) void {
+/// Send Packet 0x0A (Remove Unit: 0x0A, Type=4, ID=dwUnitId)
+/// Erases the item icon from client screen cleanly without any cursor/inventory side-effects.
+pub fn sendItemRemovePacket(pPlayer: *UnitAny, pItem: *UnitAny) void {
     const pUnitData = pPlayer.pUnitData orelse return;
     const pClient: usize = @as(*align(1) const usize, @ptrFromInt(@intFromPtr(pUnitData) + 0x9C)).*;
     if (pClient == 0) return;
 
-    // Send Packet 0x9D (Remove from client display) via 0x0053D010
-    asm volatile (
-        \\pushl $0
-        \\pushl %[item]
-        \\movl %[player], %%edx
-        \\movl %[client], %%ecx
-        \\movl $0x0053D010, %%eax
-        \\call *%%eax
-        :
-        : [item] "r" (@intFromPtr(pItem)),
-          [player] "r" (@intFromPtr(pPlayer)),
-          [client] "r" (pClient),
-        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
-    );
+    var buf = [6]u8{
+        0x0A, // Packet 0x0A: Remove Unit
+        0x04, // Unit Type: UNIT_ITEM (4)
+        @truncate(pItem.dwUnitId),
+        @truncate(pItem.dwUnitId >> 8),
+        @truncate(pItem.dwUnitId >> 16),
+        @truncate(pItem.dwUnitId >> 24),
+    };
 
-    // Send Packet 0x9C (Add with updated stats bitstream) via 0x0053EC20
+    var args = [3]u32{
+        6,
+        @intFromPtr(&buf),
+        ADDR_SEND_PACKET_HELPER,
+    };
+    asm volatile (
+        \\pushl (%[args])
+        \\pushl 4(%[args])
+        \\movl %[client], %%edi
+        \\call *8(%[args])
+        :
+        : [args] "r" (&args),
+          [client] "r" (pClient),
+        : .{ .eax = true, .ecx = true, .edx = true, .edi = true, .memory = true }
+    );
+}
+
+/// Send Packet 0x9C Action 4 (Add item to container/cube) via 0x0053ED50
+/// Re-draws the container item on client screen with the latest bitstream (stats, sockets, runewords).
+pub fn sendItemAddPacket(pPlayer: *UnitAny, pItem: *UnitAny) void {
+    const pUnitData = pPlayer.pUnitData orelse return;
+    const pClient: usize = @as(*align(1) const usize, @ptrFromInt(@intFromPtr(pUnitData) + 0x9C)).*;
+    if (pClient == 0) return;
+
     asm volatile (
         \\pushl $0
         \\pushl %[item]
         \\movl %[player], %%edx
         \\movl %[client], %%ecx
-        \\movl $0x0053EC20, %%eax
+        \\movl $0x0053ED50, %%eax
         \\call *%%eax
         :
         : [item] "r" (@intFromPtr(pItem)),
@@ -469,6 +595,14 @@ pub fn refreshItemClient(pPlayer: *UnitAny, pItem: *UnitAny) void {
           [client] "r" (pClient),
         : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
     );
+}
+
+/// Seamlessly refresh modified item inside its container (Cube/Inventory) on the player's client screen without desync.
+/// Sends Packet 0x0A (erase old unit) followed by Packet 0x9C Action 4 (re-add to container with updated stats).
+/// NEVER sends Packet 0x9C Action 1 or Packet 0x9D Action 5 (which mistakenly binds the item to the cursor).
+pub fn refreshItemClient(pPlayer: *UnitAny, pItem: *UnitAny) void {
+    sendItemRemovePacket(pPlayer, pItem);
+    sendItemAddPacket(pPlayer, pItem);
 }
 
 /// Get maximum sockets for an item based on its ilvl, class, and ItemTypes limits (stdcall)

@@ -29,8 +29,7 @@ release/paged_stash/
 ├── bin/                           # 预编译产物发布目录（开箱即用包）
 │   ├── paged_stash.dll            # 编译生成的 32 位动态库 (x86 PE)
 │   ├── paged_stash.pdb            # 调试符号文件
-│   ├── paged_stash.ini            # 运行时配置文件
-│   └── whitelist.txt              # 外部白名单快速追加文件
+│   └── paged_stash.ini            # 运行时配置文件
 ├── src/                           # 完整源码目录
 │   ├── main.zig                   # DllMain 入口及 Packet 0x15 / 0x20 裸函数拦截
 │   ├── d2engine.zig               # 1.14d 引擎结构体映射、底层函数调用与绿色封包发送
@@ -40,7 +39,6 @@ release/paged_stash/
 │   └── chat_commands.zig          # 聊天指令解析与静音阻断 (.page, .p+, .p-)
 ├── build.zig                      # Zig (0.16.0) 交叉编译脚本
 ├── paged_stash.ini                # 配置文件模板
-├── whitelist.txt                  # 白名单文本模板
 ├── 开发计划.md                    # 技术全景分析与详细实施计划 (v1.3)
 ├── DEV_PITFALLS_AND_EXPERIENCE.md # 核心技术踩坑实录与经验备忘录
 └── README.md                      # 本说明文档
@@ -66,22 +64,28 @@ DefaultPages = 1
 ExpandedPages = 20
 
 ; 翻页边界行为 (1=循环翻页: 第20页点下一页回到第1页; 0=停在边界并提示已是最后一页)
-WrapAround = 1
+WrapAround = 0
 
 ; 翻页防抖与连点冷却时间 (毫秒，推荐 400)
 CooldownMs = 400
 
-; 是否在仓库右下角常驻翻页卷轴 (1=启用, 0=仅使用聊天命令)
+; 是否在储物箱右下角生成卷轴模拟上一页/下一页按钮 (1=启用, 0=禁用，仅使用聊天指令)
 EnablePinnedScrolls = 1
+
+; 是否限制仅在打开储物箱界面时才允许使用 .p+ 等指令翻页 (1=启用限制, 0=不限制在任何地方都可用)
+RequireStashOpen = 1
 
 ; 聊天指令前缀字符 (例如输入 .page 2 或 .p+)
 CommandPrefix = .
+
+; 详细调试日志 (1=启用, 0=关闭，默认 0 避免频繁磁盘写入)
+DebugLog = 0
 
 ; 扩展多页存档存储路径 (Wine 环境盘符，Z:\mods\ 对应宿主机 /home/cfwd2/d2mods/)
 SaveDir = Z:\mods\stash
 
 ; ==============================================================================
-; 白名单账号列表 (不区分大小写，也可在同目录下 whitelist.txt 中单行追加)
+; 白名单账号列表 (不区分大小写)
 ; 只要列在此处的账号，统一享受 ExpandedPages (20页) 扩容
 ; ==============================================================================
 [Whitelist]
@@ -103,7 +107,7 @@ if_cfw
 
 ### 4.1 自动部署脚本
 在 `temp/` 目录下配套提供了自动化热更与部署脚本 `temp/deploy_paged_stash.py`：
-1. 一键通过 SFTP 将 `bin/paged_stash.dll`、`bin/paged_stash.ini` 和 `bin/whitelist.txt` 上传至服务器 `/home/cfwd2/d2mods/`；
+1. 一键通过 SFTP 将 `bin/paged_stash.dll`、`bin/paged_stash.ini` 上传至服务器 `/home/cfwd2/d2mods/`；
 2. 触发 K3s 滚动重启部署 `deployment/d2gs-1-14d`；
 3. 实时输出 Pod 启动日志与插件加载信息。
 

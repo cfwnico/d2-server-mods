@@ -2,6 +2,7 @@ const std = @import("std");
 const win = std.os.windows;
 const d2 = @import("d2engine.zig");
 const cfg_mod = @import("config.zig");
+const dc_core = @import("dc_core.zig");
 
 pub var g_config: cfg_mod.Config = .{};
 var prng_state: u32 = 0x9e3779b9; // Golden ratio hash, used as PRNG state
@@ -17,11 +18,11 @@ pub fn initLock() void {
     InitializeCriticalSection(@ptrCast(&g_cs_buf));
 }
 
-fn lock() void {
+pub fn lock() void {
     EnterCriticalSection(@ptrCast(&g_cs_buf));
 }
 
-fn unlock() void {
+pub fn unlock() void {
     LeaveCriticalSection(@ptrCast(&g_cs_buf));
 }
 
@@ -59,6 +60,10 @@ extern "kernel32" fn CloseHandle(hObject: *anyopaque) callconv(.winapi) win.BOOL
 var g_log_handle: ?*anyopaque = null;
 var g_log_init: bool = false;
 
+// Write buffer for batching disk I/O (reduces per-message SetFilePointer + WriteFile syscalls)
+var g_log_buf: [4096]u8 = undefined;
+var g_log_buf_pos: u32 = 0;
+
 fn getLogHandle() ?*anyopaque {
     if (g_log_init) return g_log_handle;
     g_log_init = true;
@@ -87,10 +92,35 @@ pub fn logMsg(comptime fmt: []const u8, args: anytype) void {
     };
     OutputDebugStringA(msg.ptr);
 
+    // Append to write buffer instead of writing to disk per-message
+    const msg_len: u32 = @intCast(msg.len);
+    if (g_log_buf_pos + msg_len >= g_log_buf.len) {
+        flushLogBuffer(); // Buffer nearly full, flush first
+    }
+    if (msg_len < g_log_buf.len) {
+        @memcpy(g_log_buf[g_log_buf_pos .. g_log_buf_pos + msg_len], msg[0..msg_len]);
+        g_log_buf_pos += msg_len;
+    }
+}
+
+/// Flush buffered log messages to disk. Called at end of each transaction and on DLL unload.
+pub fn flushLogBuffer() void {
+    if (g_log_buf_pos == 0) return;
     if (getLogHandle()) |hFile| {
         _ = SetFilePointer(hFile, 0, null, 2); // FILE_END
         var written: u32 = 0;
-        _ = WriteFile(hFile, msg.ptr, @intCast(msg.len), &written, null);
+        _ = WriteFile(hFile, &g_log_buf, g_log_buf_pos, &written, null);
+    }
+    g_log_buf_pos = 0;
+}
+
+/// Close log file handle and flush remaining buffer. Call on DLL_PROCESS_DETACH.
+pub fn closeLog() void {
+    flushLogBuffer();
+    if (g_log_handle) |h| {
+        _ = CloseHandle(h);
+        g_log_handle = null;
+        g_log_init = false;
     }
 }
 
@@ -147,11 +177,12 @@ pub fn isElite(code: [4]u8) bool {
     return false;
 }
 
-/// Call the original Packet 0x33 sell handler (D2GAME_SCMD_0x33 at 0x0054BB20).
+/// Call the next handler in the Packet 0x33 sell dispatch chain (chain hook support).
+/// Uses g_next_sell_handler instead of hardcoded 0x0054BB20 to avoid bypassing other DLL hooks.
 /// Calling convention: __thiscall (ECX=pGame, EDX=pPlayer, stack: pPacket, nPacketLen)
 /// Return value: 0 = success (item sold, gold credited), non-zero = rejected (e.g. invalid item).
 pub fn callOrigHandler(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: u32) i32 {
-    const fn_addr: u32 = d2.ADDR_ORIG_SCMD_0x33;
+    const fn_addr: u32 = d2.g_next_sell_handler;
     var buf = [3]u32{
         nPacketLen,
         @truncate(pPacket),
@@ -175,18 +206,23 @@ pub fn callOrigHandler(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen:
 pub fn onSellPacket(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: u32) callconv(.c) i32 {
     lock();
     defer unlock();
+    defer flushLogBuffer(); // Batch-write buffered log messages to disk at end of transaction
 
     if (cfg_mod.reloadIfChanged()) |new_cfg| {
         g_config = new_cfg;
-        logMsg("Config hot-reloaded: Enable={d}, TestMode={d}, OnlyAkara={d}, MinRune={d}, MaxRune={d}\n", .{
+        logMsg("Config hot-reloaded: Enable={d}, TestMode={d}, OnlyAkara={d}, MinRune={d}, MaxRune={d} | DC: Enable={d}, Code='{s}', Chance={d}%, Diff={d}\n", .{
             @as(u32, if (g_config.enabled) 1 else 0),
             @as(u32, if (g_config.test_mode) 1 else 0),
             @as(u32, if (g_config.only_akara) 1 else 0),
             g_config.min_rune,
             g_config.max_rune,
+            @as(u32, if (g_config.dc.enabled) 1 else 0),
+            &g_config.dc.trigger_item_code,
+            g_config.dc.trigger_chance,
+            g_config.dc.required_difficulty,
         });
     }
-    if (!g_config.enabled) return 0;
+
     if (nPacketLen != 0x11) return 0;
 
     const pkt_ptr: [*]const u8 = @ptrFromInt(pPacket);
@@ -211,6 +247,14 @@ pub fn onSellPacket(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: u3
         const txt_bytes: [*]const u8 = @ptrCast(raw_txt);
         @memcpy(&item_code, txt_bytes[0x80..0x84]);
     }
+
+    // 1) First check: Diablo Clone trigger (e.g. 33# sold in Hell)
+    if (dc_core.tryHandleDiabloClone(pGame, pPlayer, pItem, item_code, pPacket, nPacketLen)) {
+        return 1;
+    }
+
+    // 2) Second check: Rune Exchange (Elite unique items)
+    if (!g_config.enabled) return 0;
 
     var quality: u32 = 0;
     if (pItem.pUnitData) |pData| {

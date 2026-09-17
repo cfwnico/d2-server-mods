@@ -8,6 +8,15 @@ extern "kernel32" fn GetPrivateProfileIntA(
     lpFileName: [*:0]const u8,
 ) callconv(.winapi) u32;
 
+extern "kernel32" fn GetPrivateProfileStringA(
+    lpAppName: [*:0]const u8,
+    lpKeyName: [*:0]const u8,
+    lpDefault: [*:0]const u8,
+    lpReturnedString: [*]u8,
+    nSize: u32,
+    lpFileName: [*:0]const u8,
+) callconv(.winapi) u32;
+
 extern "kernel32" fn GetFileAttributesA(lpFileName: [*:0]const u8) callconv(.winapi) u32;
 
 const FILETIME = extern struct {
@@ -76,6 +85,14 @@ pub fn reloadIfChanged() ?Config {
     return Config.loadFromPath(path);
 }
 
+pub const DCConfig = struct {
+    enabled: bool = true,
+    trigger_item_code: [4]u8 = [_]u8{ 'r', '3', '3', ' ' },
+    trigger_chance: u32 = 100,
+    required_difficulty: u8 = 2, // 2 = Hell
+    debug_log: bool = true,
+};
+
 pub const Config = struct {
     enabled: bool = true,
     test_mode: bool = false,
@@ -120,6 +137,7 @@ pub const Config = struct {
         5,    // 33 Zod
     },
     total_weight: u32 = 0,
+    dc: DCConfig = .{},
 
     pub fn load() Config {
         const path = resolveIniPath();
@@ -135,6 +153,7 @@ pub const Config = struct {
     fn loadFromPath(ini_path: [*:0]const u8) Config {
         var cfg = Config{};
 
+        // Settings section (Rune Exchange)
         cfg.enabled = GetPrivateProfileIntA("Settings", "Enable", 1, ini_path) != 0;
         cfg.test_mode = GetPrivateProfileIntA("Settings", "TestMode", 0, ini_path) != 0;
         cfg.only_akara = GetPrivateProfileIntA("Settings", "OnlyAkara", 0, ini_path) != 0;
@@ -160,6 +179,23 @@ pub const Config = struct {
             }
         }
         cfg.total_weight = if (sum > 0) sum else 1;
+
+        // DiabloClone section
+        cfg.dc.enabled = GetPrivateProfileIntA("DiabloClone", "Enable", 1, ini_path) != 0;
+        cfg.dc.trigger_chance = GetPrivateProfileIntA("DiabloClone", "TriggerChance", 100, ini_path);
+        if (cfg.dc.trigger_chance > 100) cfg.dc.trigger_chance = 100;
+        cfg.dc.required_difficulty = @intCast(GetPrivateProfileIntA("DiabloClone", "RequiredDifficulty", 2, ini_path));
+        cfg.dc.debug_log = GetPrivateProfileIntA("DiabloClone", "DebugLog", 1, ini_path) != 0;
+
+        var code_buf: [16]u8 = [_]u8{0} ** 16;
+        const read_len = GetPrivateProfileStringA("DiabloClone", "TriggerItemCode", "r33", &code_buf, 16, ini_path);
+        if (read_len > 0) {
+            var padded = [_]u8{ ' ', ' ', ' ', ' ' };
+            const copy_len = @min(read_len, 4);
+            @memcpy(padded[0..copy_len], code_buf[0..copy_len]);
+            cfg.dc.trigger_item_code = padded;
+        }
+
         return cfg;
     }
 

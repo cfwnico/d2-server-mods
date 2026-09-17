@@ -207,22 +207,31 @@ pub fn closeHandle(h: ?*anyopaque) void {
 }
 
 /// Memory addresses in 1.14d Game.exe
+pub const ADDR_PACKET_TABLE_0x01: usize = 0x006E0D20; // Walk to coordinates
+pub const ADDR_ORIG_SCMD_0x01: usize = 0x005497E0;
+pub const ADDR_PACKET_TABLE_0x03: usize = 0x006E0D30; // Run to coordinates
+pub const ADDR_ORIG_SCMD_0x03: usize = 0x005498D0;
 pub const ADDR_PACKET_TABLE_0x13: usize = 0x006E0DB0; // Interact with entity (chest/stash/npc)
 pub const ADDR_ORIG_SCMD_0x13: usize = 0x0054AA90;
 pub const ADDR_PACKET_TABLE_0x14: usize = 0x006E0DB8; // In-game chat / overhead message
 pub const ADDR_ORIG_SCMD_0x14: usize = 0x0054A290;
 pub const ADDR_PACKET_TABLE_0x15: usize = 0x006E0DC0; // Chat message
 pub const ADDR_ORIG_SCMD_0x15: usize = 0x0054A5D0;
+pub const ADDR_PACKET_TABLE_0x19: usize = 0x006E0DE0; // Pick up item to cursor
+pub const ADDR_ORIG_SCMD_0x19: usize = 0x0054ACD0;
+pub const ADDR_PACKET_TABLE_0x1F: usize = 0x006E0E10; // Swap item in container
+pub const ADDR_ORIG_SCMD_0x1F: usize = 0x0054B0F0;
 pub const ADDR_PACKET_TABLE_0x20: usize = 0x006E0E18; // Use item (right-click)
 pub const ADDR_ORIG_SCMD_0x20: usize = 0x0054B1E0;
-pub const ADDR_PACKET_TABLE_0x5D: usize = 0x006E1000; // Client ping / keep-alive
-pub const ADDR_ORIG_SCMD_0x5D: usize = 0x0054C2A0;
+pub const ADDR_PACKET_TABLE_0x26: usize = 0x006E0E48; // Use item at coords (right-click)
+pub const ADDR_ORIG_SCMD_0x26: usize = 0x0054B560;
 
+pub const ADDR_GET_UNIT: usize = 0x00552F60;
 pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280;
 pub const ADDR_SEND_ITEM_REMOVE: usize = 0x0053D090; // Packet 0x9D Action 6 (Remove from container/stash)
 pub const ADDR_SEND_ITEM_ADD: usize = 0x0053ED50; // Packet 0x9C Action 4 (Add to container/stash)
 pub const ADDR_ITEMS_REMOVE_AND_FREE: usize = 0x00557FD0;
-pub const ADDR_GENERATE_NPC_ITEM: usize = 0x00576330;
+pub const ADDR_CREATE_ITEM_INSTANCE: usize = 0x00558D90;
 pub const ADDR_GET_ITEM_CLASSID_BY_CODE: usize = 0x00633680;
 pub const ADDR_GET_ITEM_TEXT: usize = 0x006335F0;
 pub const ADDR_GET_ITEM_PAGE: usize = 0x00627D40;
@@ -233,12 +242,77 @@ pub const ADDR_ITEMS_SERIALIZE: usize = 0x006313E0;
 pub const ADDR_ITEM_READ_HEADER: usize = 0x0062AE20;
 pub const ADDR_GAME_LOAD_ITEM: usize = 0x00558CB0;
 
+pub const ItemGenerationData = extern struct {
+    pUnit: ?*UnitAny = null, // 0x00
+    pNext: ?*anyopaque = null, // 0x04
+    pGame: ?*anyopaque = null, // 0x08
+    nItemLevel: i32 = 1, // 0x0C
+    field_0x10: u32 = 0, // 0x10
+    nItemClassId: i32 = 0, // 0x14
+    dwMode: i32 = 0, // 0x18
+    nPosX: i32 = 0, // 0x1C
+    nPosY: i32 = 0, // 0x20
+    pDrlgRoom: ?*anyopaque = null, // 0x24
+    usually_one: i16 = 1, // 0x28
+    wItemFormat: u16 = 0x60, // 0x2A
+    somethingCustom: i32 = 0, // 0x2C
+    eQuality: u32 = 2, // 0x30
+    nPriceMaybe: i32 = 0, // 0x34
+    durability: u32 = 0, // 0x38
+    maxDurability: u32 = 0, // 0x3C
+    dwFileIndex: u32 = 0, // 0x40
+    eItemFlag: u32 = 0, // 0x44
+    nInitSeed: i32 = 0, // 0x48
+    nModSeed: i32 = 0, // 0x4C
+    bGrade: u8 = 0, // 0x50
+    _51: [7]u8 = [_]u8{0} ** 7, // 0x51
+    szCustomName: [16]u8 = [_]u8{0} ** 16, // 0x58
+    _68: [24]u8 = [_]u8{0} ** 24, // 0x68 .. 0x7F
+    nFlags: u32 = 0, // 0x80
+
+    comptime {
+        std.debug.assert(@offsetOf(ItemGenerationData, "nItemClassId") == 0x14);
+        std.debug.assert(@offsetOf(ItemGenerationData, "pDrlgRoom") == 0x24);
+        std.debug.assert(@offsetOf(ItemGenerationData, "wItemFormat") == 0x2A);
+        std.debug.assert(@offsetOf(ItemGenerationData, "eQuality") == 0x30);
+        std.debug.assert(@offsetOf(ItemGenerationData, "dwFileIndex") == 0x40);
+        std.debug.assert(@offsetOf(ItemGenerationData, "nInitSeed") == 0x48);
+        std.debug.assert(@offsetOf(ItemGenerationData, "szCustomName") == 0x58);
+        std.debug.assert(@offsetOf(ItemGenerationData, "nFlags") == 0x80);
+        std.debug.assert(@sizeOf(ItemGenerationData) == 0x84);
+    }
+};
+
+pub const ItemDimensions = struct {
+    w: u8,
+    h: u8,
+};
+
+/// Query item dimensions (invwidth x invheight) from D2Common items table (0x006335F0)
+pub fn getItemDimensions(pItem: *UnitAny) ItemDimensions {
+    if (pItem.dwType != 4) return .{ .w = 1, .h = 1 };
+    const Fn = *const fn (u32) callconv(.winapi) ?*anyopaque;
+    const getItemRecord: Fn = @ptrFromInt(ADDR_GET_ITEM_TEXT);
+    const rec_ptr = getItemRecord(pItem.dwTxtFileNo);
+    if (rec_ptr) |rec| {
+        const pRec: [*]const u8 = @ptrCast(rec);
+        const w = pRec[0x10F];
+        const h = pRec[0x110];
+        if (w > 0 and h > 0 and w <= 10 and h <= 10) {
+            return .{ .w = w, .h = h };
+        }
+    }
+    return .{ .w = 1, .h = 1 };
+}
+
 /// Special signature seed for pinned scrolls to prevent recursive displacement
 pub const PINNED_SCROLL_SEED: u32 = 0x50414745; // ASCII "PAGE"
 
 pub fn getTick() u32 {
     return GetTickCount();
 }
+
+pub var g_debug_log: bool = false;
 
 pub fn logMsg(comptime fmt: []const u8, args: anytype) void {
     var buf: [512:0]u8 = undefined;
@@ -254,8 +328,14 @@ pub fn logMsg(comptime fmt: []const u8, args: anytype) void {
             var written: u32 = 0;
             _ = WriteFile(hFile.?, msg.ptr, @intCast(msg.len), &written, null);
             _ = WriteFile(hFile.?, "\n", 1, &written, null);
+            break; // Only write to first available log path
         }
     }
+}
+
+pub fn logDebug(comptime fmt: []const u8, args: anytype) void {
+    if (!g_debug_log) return;
+    logMsg(fmt, args);
 }
 
 pub fn hookAddress(target_addr: usize, new_handler: *const anyopaque) bool {
@@ -274,6 +354,7 @@ pub fn hookAddress(target_addr: usize, new_handler: *const anyopaque) bool {
 }
 
 pub const ADDR_SAVE_CALL_SITE: usize = 0x005324D2;
+pub const ADDR_PLAYER_JOIN_CALL_SITE: usize = 0x0052D5D0;
 
 pub fn hookCall(call_site: usize, new_target: *const anyopaque) bool {
     var old_protect: u32 = 0;
@@ -395,37 +476,98 @@ pub fn getItemClassIdByCode(code: u32) i32 {
     return ptr(code);
 }
 
-/// Generate item unit via D2GAME_GenerateNpcItem: ECX=pPlayer, EDX=itemCode
+/// Generate item unit via ITEM_CreateItemInstance (0x00558D90): ECX=pGame, EDX=&gen, push 1
 pub fn generateItemUnit(pGame: ?*anyopaque, pPlayer: *UnitAny, itemCode: u32, ilvl: u32) ?*UnitAny {
-    if (pGame == null) {
+    const game = pGame orelse {
         logMsg("generateItemUnit: pGame is NULL, skipping spawn", .{});
         return null;
+    };
+
+    const classId = getItemClassIdByCode(itemCode);
+    if (classId < 0) {
+        logMsg("generateItemUnit: invalid item code 0x{X:08}", .{itemCode});
+        return null;
     }
-    var buf = [6]u32{
-        @intFromPtr(pGame),
-        1, // is_vendor
-        ilvl,
-        0, // difficulty
-        4, // page 4 (Stash)
-        ADDR_GENERATE_NPC_ITEM,
+
+    var gen: ItemGenerationData = std.mem.zeroes(ItemGenerationData);
+    gen.pUnit = pPlayer;
+    gen.pGame = game;
+    gen.nItemLevel = @intCast(ilvl);
+    gen.nItemClassId = classId;
+    gen.dwMode = 0; // 0 = in inventory
+    gen.nPosX = 0;
+    gen.nPosY = 0;
+    gen.pDrlgRoom = null;
+    gen.usually_one = 1;
+    gen.wItemFormat = 0x60; // 96
+    gen.eQuality = 2; // normal quality
+    gen.nInitSeed = @bitCast(PINNED_SCROLL_SEED);
+    gen.nModSeed = @bitCast(PINNED_SCROLL_SEED);
+
+    var args = [2]u32{
+        1, // stack param: push 1
+        ADDR_CREATE_ITEM_INSTANCE,
+    };
+
+    const raw = asm volatile (
+        \\pushl (%[args])
+        \\movl %[gen_ptr], %%edx
+        \\movl %[game_ptr], %%ecx
+        \\call *4(%[args])
+        : [ret] "={eax}" (-> usize),
+        : [args] "r" (&args),
+          [gen_ptr] "r" (@intFromPtr(&gen)),
+          [game_ptr] "r" (@intFromPtr(game)),
+        : .{ .ecx = true, .edx = true, .memory = true }
+    );
+
+    logMsg("generateItemUnit: code 0x{X:08} -> classId {d}, unit=0x{X:08}", .{ itemCode, classId, raw });
+
+    if (raw == 0) {
+        logMsg("generateItemUnit: ADDR_CREATE_ITEM_INSTANCE returned NULL for classId {d} (0x{X:08})", .{ classId, itemCode });
+        return null;
+    }
+
+    return @ptrFromInt(raw);
+}
+
+/// Query UnitAny pointer by GUID via D2Game GetUnit (0x00552F60)
+/// Fastcall: ECX=pGame, EDX=dwType, Stack: push dwUnitId. Callee cleans stack (ret 4).
+pub fn getUnit(pGame: ?*anyopaque, dwType: u32, dwUnitId: u32) ?*UnitAny {
+    const game = pGame orelse return null;
+    var args = [2]u32{
+        dwUnitId,
+        ADDR_GET_UNIT,
     };
     const raw = asm volatile (
-        \\pushl 16(%[buf])
-        \\pushl 12(%[buf])
-        \\pushl 8(%[buf])
-        \\pushl 4(%[buf])
-        \\pushl (%[buf])
-        \\movl %[p], %%ecx
-        \\movl %[code], %%edx
-        \\call *20(%[buf])
+        \\pushl (%[args])
+        \\movl %[typ], %%edx
+        \\movl %[game], %%ecx
+        \\call *4(%[args])
         : [ret] "={eax}" (-> usize),
-        : [buf] "r" (&buf),
-          [p] "r" (@intFromPtr(pPlayer)),
-          [code] "r" (itemCode),
+        : [args] "r" (&args),
+          [typ] "r" (dwType),
+          [game] "r" (@intFromPtr(game)),
         : .{ .ecx = true, .edx = true, .memory = true }
     );
     return if (raw == 0) null else @ptrFromInt(raw);
 }
+
+/// Get player coordinates (x, y) from DynamicPath (pPlayer.pPath)
+pub fn getPlayerPos(pPlayer: *const UnitAny) ?struct { x: u16, y: u16 } {
+    const pPath = pPlayer.pPath orelse return null;
+    const pBytes: [*]const u8 = @ptrCast(pPath);
+    const x = @as(*align(1) const u16, @ptrCast(&pBytes[2])).*;
+    const y = @as(*align(1) const u16, @ptrCast(&pBytes[6])).*;
+    return .{ .x = x, .y = y };
+}
+
+/// Get object coordinates (x, y) from StaticPath (pObject.pPath)
+pub fn getObjectPos(pObject: *const UnitAny) ?struct { x: u32, y: u32 } {
+    const pPath = pObject.pPath orelse return null;
+    return .{ .x = pPath.xPos, .y = pPath.yPos };
+}
+
 
 pub fn isStashItem(pItem: *UnitAny) bool {
     if (pItem.dwType != 4) return false;
@@ -575,5 +717,17 @@ pub fn applyRuneword(pGame: *anyopaque, pPlayer: *UnitAny, pParent: *UnitAny) vo
     );
 }
 
-
-
+/// Remove and free an item unit: Fastcall ECX=pGame, EDX=pItem. Calls 0x00557FD0.
+pub fn removeItemAndFree(pGame: ?*anyopaque, pItem: *UnitAny) void {
+    const fn_addr: u32 = ADDR_ITEMS_REMOVE_AND_FREE;
+    asm volatile (
+        \\movl %[g], %%ecx
+        \\movl %[i], %%edx
+        \\call *%[func]
+        :
+        : [g] "r" (@intFromPtr(pGame)),
+          [i] "r" (@intFromPtr(pItem)),
+          [func] "r" (fn_addr),
+        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
+    );
+}
