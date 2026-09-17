@@ -129,5 +129,10 @@ pub const RecipeContext = struct {
         const t = d2.getItemType(class_id);
         return t == 37 or t == 72 or t == 73 or t == 76;
     }
+
+    /// Check if item is a Weapon (class_id <= 306 in weapons.txt)
+    pub fn isWeapon(class_id: u32) bool {
+        return class_id <= 306;
+    }
 };
 

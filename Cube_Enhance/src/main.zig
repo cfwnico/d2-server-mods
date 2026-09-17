@@ -6,27 +6,81 @@ const dispatcher = @import("dispatcher.zig");
 
 pub export fn Hook_SCMD_0x4F() callconv(.naked) void {
     asm volatile (
+        // 1. Save all general registers and flags
         \\pushal
         \\pushfl
-        \\pushl 44(%%esp)
-        \\pushl 44(%%esp)
-        \\pushl %%edx
-        \\pushl %%ecx
-        \\call %[handler:P]
+
+        // 2. Call onCubePacketPre(pGame, pPlayer, pPacket, nPacketLen)
+        // Stack offset: 36 bytes pushed (pushal 32 + pushfl 4)
+        // [esp + 36]: return address to Game.exe
+        // [esp + 40]: pPacket
+        // [esp + 44]: nPacketLen
+        \\pushl 44(%%esp) // nPacketLen
+        \\pushl 44(%%esp) // pPacket
+        \\pushl %%edx     // pPlayer
+        \\pushl %%ecx     // pGame
+        \\call %[pre_handler:P]
         \\add $16, %%esp
+
+        // If pre_handler returned 1 (handled by custom recipe like Unique Reroll or Aura):
         \\test %%eax, %%eax
         \\jnz .Lhandled
+
+        // If pre_handler returned 0:
+        // Restore flags and registers so native 0x0054C7C0 gets exact original state
         \\popfl
         \\popal
+
+        // Stack is now back to entry:
+        // [esp + 0]: return address to Game.exe
+        // [esp + 4]: pPacket
+        // [esp + 8]: nPacketLen
+        // ECX = pGame, EDX = pPlayer
+
+        // We want to CALL 0x0054C7C0 (stdcall with 2 args, ret 8) and regain control afterwards!
+        // Preserve pGame (ecx) and pPlayer (edx) across the call:
+        \\pushl %%ecx      // [esp + 4]: saved pGame
+        \\pushl %%edx      // [esp + 0]: saved pPlayer
+
+        // Push args for 0x0054C7C0:
+        // [esp + 8]: return address
+        // [esp + 12]: pPacket
+        // [esp + 16]: nPacketLen
+        \\pushl 16(%%esp)  // nPacketLen
+        \\pushl 16(%%esp)  // pPacket
         \\movl $0x0054C7C0, %%eax
-        \\jmp *%%eax
+        \\call *%%eax
+        // 0x0054C7C0 completed and executed ret 8, popping the 2 pushed args!
+
+        // Stack is now:
+        // [esp + 0]: saved pPlayer
+        // [esp + 4]: saved pGame
+        // [esp + 8]: return address to Game.exe
+        // [esp + 12]: pPacket
+        // [esp + 16]: nPacketLen
+
+        // Restore pPlayer and pGame for post_handler:
+        \\popl %%edx       // restore pPlayer
+        \\popl %%ecx       // restore pGame
+
+        // Call onCubePacketPost(pGame, pPlayer):
+        \\pushl %%edx
+        \\pushl %%ecx
+        \\call %[post_handler:P]
+        \\add $8, %%esp
+
+        // Return to Game.exe popping pPacket and nPacketLen:
+        \\xorl %%eax, %%eax
+        \\ret $8
+
         \\.Lhandled:
         \\popfl
         \\popal
         \\xorl %%eax, %%eax
         \\ret $8
         :
-        : [handler] "X" (&dispatcher.onCubePacket),
+        : [pre_handler] "X" (&dispatcher.onCubePacketPre),
+          [post_handler] "X" (&dispatcher.onCubePacketPost),
     );
 }
 

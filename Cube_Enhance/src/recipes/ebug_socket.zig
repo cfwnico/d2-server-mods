@@ -1,17 +1,21 @@
 const std = @import("std");
 const d2 = @import("../d2engine.zig");
 const types = @import("../recipe_types.zig");
-const cfg = @import("../config.zig");
 const dispatcher = @import("../dispatcher.zig");
 
 pub const Candidate = struct {
-    pUnit: *d2.UnitAny,
-    unit_id: u32,
-    old_def: u32,
+    unit_id: u32 = 0,
+    old_def: u32 = 0,
+    valid: bool = false,
 };
 
-/// Scan the cube for an Ethereal, Normal-quality, 0-socket item that has Defense (Body Armor, Shield, Helm)
-pub fn findEbugCandidate(ctx: *const types.RecipeContext) ?Candidate {
+pub var g_candidate: Candidate = .{};
+
+/// Called in onCubePacketPre before native 0x0054C7C0 executes.
+/// Checks if the cube contains an Ethereal, Normal-quality, 0-socket defense item.
+pub fn checkCandidate(ctx: *const types.RecipeContext) void {
+    g_candidate = .{};
+
     for (ctx.cube_items[0..ctx.cube_count]) |*item| {
         // Must be strictly Normal quality (2). Superior (3), low-quality (1), magic/rare/unique are excluded!
         if (item.quality != 2) continue;
@@ -34,27 +38,28 @@ pub fn findEbugCandidate(ctx: *const types.RecipeContext) ?Candidate {
             types.RecipeContext.isShield(cid) or
             types.RecipeContext.isHelm(cid))
         {
-            return Candidate{
-                .pUnit = item.unit,
+            g_candidate = .{
                 .unit_id = item.unit.dwUnitId,
                 .old_def = def,
+                .valid = true,
             };
+            return;
         }
     }
-    return null;
 }
 
-/// After native engine executes, check if the candidate was socketed and apply the 1.11 +50% Def bug
-pub fn postProcessEbug(
-    pGame: usize,
-    pPlayer: usize,
-    pPlayerUnit: *d2.UnitAny,
-    candidate: Candidate,
-    debug_log: bool,
-) void {
+/// Called in onCubePacketPost after native 0x0054C7C0 executes.
+/// Checks if the candidate item was socketed by the native engine, and applies the 1.11 +50% Def bug.
+pub fn postProcess(pGame: usize, pPlayer: usize, debug_log: bool) void {
     _ = pGame;
-    // Verify item is still in player's inventory
+    if (!g_candidate.valid) return;
+    const candidate = g_candidate;
+    g_candidate = .{}; // reset candidate
+
+    const pPlayerUnit: *d2.UnitAny = @ptrFromInt(pPlayer);
     const pInv = pPlayerUnit.pInventory orelse return;
+
+    // Find the item in player inventory / cube by dwUnitId
     var curr = pInv.pFirstItem;
     var found_item: ?*d2.UnitAny = null;
     var safety: usize = 0;
@@ -74,22 +79,28 @@ pub fn postProcessEbug(
 
     const pTarget = found_item orelse return;
 
-    // Check if the item now has sockets (meaning the native socketing recipe succeeded)
+    // Check if the native engine socketed this item
     const new_sockets = d2.getUnitStat(pTarget, 194, 0);
     if (new_sockets == 0) {
-        // Native engine did not socket this item (e.g. invalid runes/gem combination)
+        // Native engine did not socket this item (e.g. wrong runes/gems combination)
         return;
     }
 
-    // THE 1.11 EBUG: Multiply defense by 1.5 (+50%)!
+    // THE 1.11 EBUG: Multiply base defense by 1.5 (+50%)!
+    // Example: Sacred Armor base 600 -> Eth 900 -> Ebug 1350!
     const old_def = candidate.old_def;
     const new_def = old_def * 150 / 100;
+
+    // Write to root StatList (pUnit + 0x5C) ONLY.
+    // CRITICAL: NEVER write Stat 31 to the 0x40 child StatList!
+    // Writing to 0x40 creates a magic modifier (+X Defense in blue text).
+    // Writing to root StatList sets the genuine BASE DEFENSE of the item!
     d2.setUnitStat(pTarget, 31, new_def, 0);
 
     // Recalculate item stats / requirements
     d2.recalculateItem(pTarget);
 
-    // Instant zero-desync client refresh (Packet 0x9D remove followed by Packet 0x9C add)
+    // Instant zero-desync client refresh (Packet 0x0A remove followed by Packet 0x9C add)
     d2.refreshItemClient(pPlayerUnit, pTarget);
 
     // Send announcement message to player

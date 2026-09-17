@@ -142,8 +142,8 @@ fn scanCube(pGame: usize, pPlayer: usize, ctx: *types.RecipeContext) bool {
     return true;
 }
 
-/// Main C2S Packet 0x4F interception callback
-pub fn onCubePacket(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: usize) callconv(.c) i32 {
+/// Main C2S Packet 0x4F PRE-execution callback (handles custom recipes & prepares EBUG candidate)
+pub fn onCubePacketPre(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: usize) callconv(.c) i32 {
     // Packet 0x4F is strictly 7 bytes in 1.14d Game.exe
     if (pGame == 0 or pPlayer == 0 or pPacket == 0 or nPacketLen != 7) return 0;
 
@@ -171,14 +171,14 @@ pub fn onCubePacket(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: us
     if (!scanCube(pGame, pPlayer, &ctx)) return 0;
 
     // =========================================================================
-    // Recipe Pipeline Dispatcher
+    // Recipe Pipeline Pre-Dispatcher
     // =========================================================================
 
     // 1. Unique Reroll Recipe
     if (g_config.unique_reroll.enabled) {
         if (unique_reroll.tryMatch(&ctx, &g_config.unique_reroll)) |match| {
             if (unique_reroll.execute(&ctx, match, g_config.debug_log)) {
-                return 1; // Handled: block vanilla 0x0054C7C0
+                return 1; // Handled: skip native 0x0054C7C0
             }
         }
     }
@@ -194,27 +194,30 @@ pub fn onCubePacket(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: us
         if (rcfg.enabled) {
             if (add_aura.tryMatch(&ctx, rcfg)) |match| {
                 if (add_aura.execute(&ctx, match, rcfg, idx + 1, g_config.debug_log)) {
-                    return 1; // Handled: block vanilla 0x0054C7C0
+                    return 1; // Handled: skip native 0x0054C7C0
                 }
             }
         }
     }
 
-    // 3. 1.11 Classic Ebug Socketing (Post-execution Hook)
-    // Non-intrusive: let Blizzard native engine run socketing formula and RNG.
-    // We only post-process to add the classic +50% Def if an ethereal defense item was socketed.
+    // 3. Check for EBUG candidate before native Blizzard 0x0054C7C0 runs
     if (g_config.ebug_socket.enabled) {
-        if (ebug_socket.findEbugCandidate(&ctx)) |candidate| {
-            // Call original Blizzard 1.14d cube transmute handler (0x0054C7C0)
-            d2.callOriginalPacket0x4F(pGame, pPlayer, pPacket, nPacketLen);
-
-            // Post-execution: check if native engine just socketed this item, and apply +50% Def
-            ebug_socket.postProcessEbug(pGame, pPlayer, ctx.player_unit, candidate, g_config.debug_log);
-
-            return 1; // Handled: we already executed vanilla 0x0054C7C0
-        }
+        ebug_socket.checkCandidate(&ctx);
     }
 
-    // Pass through to vanilla cube processing (0 = execute 0x0054C7C0)
+    // Return 0: let Blizzard's native 0x0054C7C0 execute the transmute!
     return 0;
+}
+
+/// Main C2S Packet 0x4F POST-execution callback (runs after native 0x0054C7C0 completes)
+pub fn onCubePacketPost(pGame: usize, pPlayer: usize) callconv(.c) void {
+    if (pGame == 0 or pPlayer == 0) return;
+    if (!g_config.enabled) return;
+
+    if (g_crit_inited) EnterCriticalSection(&g_crit_section);
+    defer if (g_crit_inited) LeaveCriticalSection(&g_crit_section);
+
+    if (g_config.ebug_socket.enabled) {
+        ebug_socket.postProcess(pGame, pPlayer, g_config.debug_log);
+    }
 }
