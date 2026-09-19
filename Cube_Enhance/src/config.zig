@@ -176,6 +176,9 @@ pub const Config = struct {
 
         const ini_paths = [_][*:0]const u8{
             "Z:\\mods\\Cube_Enhance.ini",
+            "/mods/Cube_Enhance.ini",
+            ".\\bin\\Cube_Enhance.ini",
+            "bin\\Cube_Enhance.ini",
             "Cube_Enhance.ini",
             ".\\Cube_Enhance.ini",
             ".\\mods\\Cube_Enhance.ini",

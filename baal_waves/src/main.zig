@@ -47,12 +47,11 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
         _ = d2.patchCommandLineAssert();
 
         logger.initLock();
-        logger.logMsg("========================================================================\n", .{});
-        logger.logMsg("Initializing Baal Waves Monster Multiplier Mod (baal_waves)...\n", .{});
+        logger.logMsg("Initializing Baal Waves Mod...\n", .{});
 
         spawner.g_config = cfg.Config.load();
 
-        logger.logMsg("Config: Enabled={d}, HellOnly={d}, Multiplier={d}x, SpawnSpread={d}, LogVerbose={d}\n", .{
+        logger.logMsg("Config: Enabled={d}, HellOnly={d}, Multiplier={d}x, Spread={d}, Verbose={d}\n", .{
             @as(u32, if (spawner.g_config.enabled) 1 else 0),
             @as(u32, if (spawner.g_config.hell_only) 1 else 0),
             spawner.g_config.multiplier,
@@ -60,25 +59,15 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
             @as(u32, if (spawner.g_config.log_verbose) 1 else 0),
         });
 
-        logger.logMsg("Per-wave overrides: W1={d}x, W2={d}x, W3={d}x, W4={d}x, W5={d}x (0 = use global)\n", .{
-            spawner.g_config.wave_multipliers[0],
-            spawner.g_config.wave_multipliers[1],
-            spawner.g_config.wave_multipliers[2],
-            spawner.g_config.wave_multipliers[3],
-            spawner.g_config.wave_multipliers[4],
-        });
-
         if (d2.hookCallSitePresetSpawn(&Hook_PresetSpawnCall)) {
-            logger.logMsg("Successfully hooked Call Site at 0x{X:08} -> Hook_PresetSpawnCall!\n", .{
+            logger.logMsg("Successfully hooked PresetSpawnCall at 0x{X:08}!\n", .{
                 d2.ADDR_CALL_SITE_PRESET_SPAWN,
             });
         } else {
-            logger.logMsg("FAILED to hook Call Site at 0x{X:08}!\n", .{
+            logger.logMsg("FAILED to hook PresetSpawnCall at 0x{X:08}!\n", .{
                 d2.ADDR_CALL_SITE_PRESET_SPAWN,
             });
         }
-
-        logger.logMsg("========================================================================\n", .{});
         logger.flushLogBuffer();
     }
 

@@ -116,20 +116,6 @@ pub fn onPresetSpawnSuperUnique(
     // Multi-Spawn Execution!
     // Spawns 'count' full instances of Boss + Minions with coordinate spread.
     // ========================================================================
-    logger.logMsg("========================================================================\n", .{});
-    logger.logMsg("Game token 0x{X:08}: >>> BAAL WAVE {d} TRIGGERED: {s} <<<\n", .{
-        pGameStrc.nToken,
-        wave_idx,
-        wave_name,
-    });
-    logger.logMsg("  Target Origin: ({d}, {d}) | Difficulty: {d} | Multiplier: {d}x | Spread: {d}\n", .{
-        x,
-        y,
-        pGameStrc.nDifficulty,
-        count,
-        cur_cfg.spawn_spread,
-    });
-
     var first_boss: ?*d2.UnitAny = null;
     var success_count: u32 = 0;
 
@@ -151,10 +137,9 @@ pub fn onPresetSpawnSuperUnique(
             if (first_boss == null) first_boss = u;
 
             if (cur_cfg.log_verbose) {
-                logger.logMsg("  [Copy {d}/{d}] Successfully spawned Boss (Unit 0x{X:08}, GUID {d}) at ({d}, {d})\n", .{
+                logger.logMsg("  [Copy {d}/{d}] Spawned Boss (GUID {d}) at ({d}, {d})\n", .{
                     i + 1,
                     count,
-                    @intFromPtr(u),
                     u.dwUnitId,
                     cur_x,
                     cur_y,
@@ -170,13 +155,14 @@ pub fn onPresetSpawnSuperUnique(
         }
     }
 
-    logger.logMsg("Game token 0x{X:08}: Wave {d} spawn completed ({d}/{d} bosses spawned successfully).\n", .{
+    logger.logMsg("Game 0x{X:08}: Wave {d} ({s}) spawned {d}/{d} bosses (diff={d})\n", .{
         pGameStrc.nToken,
         wave_idx,
+        wave_name,
         success_count,
         count,
+        pGameStrc.nDifficulty,
     });
-    logger.logMsg("========================================================================\n", .{});
 
     return first_boss;
 }

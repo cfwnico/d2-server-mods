@@ -52,6 +52,10 @@ pub const Config = struct {
 
         const ini_paths = [_][*:0]const u8{
             "Z:\\mods\\paged_stash.ini",
+            "/mods/paged_stash.ini",
+            ".\\bin\\paged_stash.ini",
+            "bin\\paged_stash.ini",
+            ".\\paged_stash.ini",
             "paged_stash.ini",
         };
 

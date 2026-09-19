@@ -75,15 +75,6 @@ pub fn execute(
     const pItem = match.pTargetItem;
     const aura_name = aura.getName();
 
-    if (debug_log) {
-        dispatcher.logMsg("Executing Aura Recipe {d}: Skill={d} ({s}), Level={d}, ItemGuid={d}\n", .{
-            recipe_idx,
-            aura.skill_id,
-            aura_name,
-            rolled_lvl,
-            pItem.dwUnitId,
-        });
-    }
 
     // 1. Inject Stat 151 (item_aura) into target item:
     // Writes to 0x40 child StatList (for bitstream serialization, client tooltip & .d2s save)

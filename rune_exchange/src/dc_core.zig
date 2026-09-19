@@ -117,14 +117,6 @@ pub fn tryHandleDiabloClone(
     const npc_id = std.mem.readInt(u32, pkt_ptr[1..5], .little);
     const item_id = std.mem.readInt(u32, pkt_ptr[5..9], .little);
 
-    exchange.logMsg("Game token 0x{X:08}: Trigger item '{s}' (ID {d}) sold to NPC {d}. Checking conditions (diff={d}, need={d})...\n", .{
-        pGameStrc.nToken,
-        &item_code,
-        item_id,
-        npc_id,
-        pGameStrc.nDifficulty,
-        dc_cfg.required_difficulty,
-    });
 
     // Check difficulty requirement (default 2 = Hell)
     if (pGameStrc.nDifficulty != dc_cfg.required_difficulty) {

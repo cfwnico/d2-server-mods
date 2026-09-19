@@ -111,7 +111,7 @@ pub fn resolveStashCollisions(pPlayer: *d2.UnitAny, s: *stash.PlayerSession) voi
             if (item.pPath) |path| {
                 const dims = d2.getItemDimensions(item);
                 if (checkItemCollidesWithPins(path.xPos, path.yPos, dims.w, dims.h)) {
-                    d2.logMsg("Found conflict item 0x{X:08} ({d}x{d}) at ({d},{d}) on Page 1", .{
+                    d2.logDebug("Found conflict item 0x{X:08} ({d}x{d}) at ({d},{d}) on Page 1", .{
                         item.dwUnitId, dims.w, dims.h, path.xPos, path.yPos,
                     });
 
@@ -126,7 +126,7 @@ pub fn resolveStashCollisions(pPlayer: *d2.UnitAny, s: *stash.PlayerSession) voi
                     }
 
                     if (placed_pos) |pos| {
-                        d2.logMsg("Displacing conflict item 0x{X:08} from Page 1 ({d},{d}) to Page {d} ({d},{d})", .{
+                        d2.logDebug("Displacing conflict item 0x{X:08} from Page 1 ({d},{d}) to Page {d} ({d},{d})", .{
                             item.dwUnitId, path.xPos, path.yPos, target_p, pos.x, pos.y,
                         });
 

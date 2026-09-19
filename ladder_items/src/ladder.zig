@@ -111,12 +111,6 @@ pub fn applyLadderPatches() bool {
                     if (server_ptr.* != 0) {
                         server_ptr.* = 0; // 清除 server 标志，允许非天梯制作
                         rw_count += 1;
-
-                        // 读取符文之语英文名称 (offset 64 为 Rune Name 字符串)
-                        const name_slice = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&base_ptr[row_offset + 64])), 0);
-                        if (g_config.debug_log and name_slice.len > 0) {
-                            logMsg("Unlocked ladder runeword: index={d}, name='{s}'\n", .{ i, name_slice });
-                        }
                     }
                 }
                 _ = d2.VirtualProtect(@ptrFromInt(table_base), total_bytes, old_protect, &old_protect);

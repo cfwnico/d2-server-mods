@@ -41,6 +41,8 @@ fn resolveIniPath() [*:0]const u8 {
     const paths = [_][*:0]const u8{
         "Z:\\mods\\baal_waves.ini",
         "/mods/baal_waves.ini",
+        ".\\bin\\baal_waves.ini",
+        "bin\\baal_waves.ini",
         ".\\baal_waves.ini",
         "baal_waves.ini",
     };

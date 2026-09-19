@@ -142,16 +142,6 @@ pub fn execute(ctx: *const types.RecipeContext, match: MatchResult, debug_log: b
     const var_socket_range = getVariableSocketsRange(dwFileIndex);
     const fixed_sockets = getFixedSockets(dwFileIndex);
 
-    if (debug_log) {
-        dispatcher.logMsg("Triggering Unique Reroll: FileIndex={d}, TxtFileNo={d}, ilvl={d}, Ethereal={}, Sockets={d}, Gems={d}\n", .{
-            dwFileIndex,
-            dwTxtFileNo,
-            dwItemLevel,
-            bEthereal,
-            oldSockets,
-            gem_count,
-        });
-    }
 
     // Generate brand new Unique instance using Blizzard's ItemGenerationData
     var gen = std.mem.zeroes(d2.ItemGenerationData);

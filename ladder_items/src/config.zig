@@ -20,6 +20,9 @@ pub const Config = struct {
 
         const ini_paths = [_][*:0]const u8{
             "Z:\\mods\\ladder_items.ini",
+            "/mods/ladder_items.ini",
+            ".\\bin\\ladder_items.ini",
+            "bin\\ladder_items.ini",
             "ladder_items.ini",
             ".\\ladder_items.ini",
             ".\\mods\\ladder_items.ini",

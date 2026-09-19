@@ -51,6 +51,8 @@ fn resolveIniPath() [*:0]const u8 {
     const paths = [_][*:0]const u8{
         "Z:\\mods\\rune_exchange.ini",
         "/mods/rune_exchange.ini",
+        ".\\bin\\rune_exchange.ini",
+        "bin\\rune_exchange.ini",
         ".\\rune_exchange.ini",
         "rune_exchange.ini",
     };

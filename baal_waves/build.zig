@@ -26,8 +26,4 @@ pub fn build(b: *std.Build) void {
     // Copy PDB debug symbols
     const copy_pdb = b.addInstallFile(lib.getEmittedPdb(), "../bin/baal_waves.pdb");
     b.getInstallStep().dependOn(&copy_pdb.step);
-
-    // Copy INI config to bin/ for deployment convenience
-    const copy_ini = b.addInstallFile(b.path("baal_waves.ini"), "../bin/baal_waves.ini");
-    b.getInstallStep().dependOn(&copy_ini.step);
 }

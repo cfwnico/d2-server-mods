@@ -425,15 +425,14 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
     const old_page = s.current_page;
     if (old_page == new_page) return;
 
-    d2.logMsg("Player {s} flipping stash from page {d} to {d} (max {d})", .{
+    d2.logMsg("Player {s}: switched to Page {d}/{d}", .{
         std.mem.sliceTo(&s.char_name, 0),
-        old_page,
         new_page,
         s.max_pages,
     });
 
     const pInv = pPlayer.pInventory orelse return;
-    d2.logMsg("pInv: dwItemCount={d}, pFirstItem=0x{X:08}", .{
+    d2.logDebug("pInv: dwItemCount={d}, pFirstItem=0x{X:08}", .{
         pInv.dwItemCount,
         if (pInv.pFirstItem) |p| @intFromPtr(p) else 0,
     });
@@ -498,7 +497,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
         s.pages[old_page].count = remove_count;
         @memcpy(s.pages[old_page].items[0..remove_count], items_to_remove[0..remove_count]);
     }
-    d2.logMsg("Unlinked and saved {d} items from page {d}", .{ remove_count, old_page });
+    d2.logDebug("Unlinked and saved {d} items from page {d}", .{ remove_count, old_page });
 
     // 3. Switch current page to new_page
     s.current_page = new_page;
@@ -514,7 +513,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
             } else if (placeItemFallback(pInv, st.pItem)) {
                 d2.sendItemAddPacket(pPlayer, st.pItem);
                 restored_count += 1;
-                d2.logMsg("executePageSwap: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+                d2.logDebug("executePageSwap: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
                     st.pItem.dwUnitId, st.x, st.y,
                 });
             } else {
@@ -523,7 +522,7 @@ fn executePageSwap(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession, 
                 });
             }
         }
-        d2.logMsg("Restored {d}/{d} items to page {d}", .{ restored_count, target_store.count, new_page });
+        d2.logDebug("Restored {d}/{d} items to page {d}", .{ restored_count, target_store.count, new_page });
     }
 
     // 5. Persist stash to disk
@@ -552,7 +551,7 @@ threadlocal var s_saving_is_exit: bool = false;
 pub fn onPlayerJoin(pGame: usize, pPlayer: usize) callconv(.c) void {
     if (pGame == 0 or pPlayer == 0) return;
     const pPlayerUnit: *d2.UnitAny = @ptrFromInt(pPlayer);
-    d2.logMsg("onPlayerJoin: Player 0x{X:08} joined game", .{pPlayer});
+    d2.logDebug("onPlayerJoin: Player 0x{X:08} joined game", .{pPlayer});
 
     const s = getOrCreateSession(pPlayerUnit, @ptrFromInt(pGame));
     if (!s.stash_loaded) {
@@ -708,7 +707,7 @@ pub fn swapMemoryToPage1(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
             placed_p1 += 1;
         } else if (placeItemFallback(pInv, st.pItem)) {
             placed_p1 += 1;
-            d2.logMsg("swapMemoryToPage1: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+            d2.logDebug("swapMemoryToPage1: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
                 st.pItem.dwUnitId, st.x, st.y,
             });
         } else {
@@ -717,7 +716,7 @@ pub fn swapMemoryToPage1(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
             });
         }
     }
-    d2.logMsg("swapMemoryToPage1: placed {d}/{d} items into Page 1 pInv", .{ placed_p1, p1.count });
+    d2.logDebug("swapMemoryToPage1: placed {d}/{d} items into Page 1 pInv", .{ placed_p1, p1.count });
 }
 
 pub fn swapMemoryFromPage1To(pPlayer: *d2.UnitAny, s: *PlayerSession, target_page: u32) void {
@@ -742,7 +741,7 @@ pub fn swapMemoryFromPage1To(pPlayer: *d2.UnitAny, s: *PlayerSession, target_pag
             placed_pt += 1;
         } else if (placeItemFallback(pInv, st.pItem)) {
             placed_pt += 1;
-            d2.logMsg("swapMemoryFromPage1To: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
+            d2.logDebug("swapMemoryFromPage1To: item 0x{X:08} placed at fallback position (orig {d},{d})", .{
                 st.pItem.dwUnitId, st.x, st.y,
             });
         } else {
@@ -754,7 +753,7 @@ pub fn swapMemoryFromPage1To(pPlayer: *d2.UnitAny, s: *PlayerSession, target_pag
             });
         }
     }
-    d2.logMsg("swapMemoryFromPage1To: placed {d}/{d} items into Page {d} pInv", .{ placed_pt, pt.count, target_page });
+    d2.logDebug("swapMemoryFromPage1To: placed {d}/{d} items into Page {d} pInv", .{ placed_pt, pt.count, target_page });
 }
 
 fn getStashFilePath(buf: []u8, s: *const PlayerSession, is_tmp: bool) ?[*:0]const u8 {
@@ -866,7 +865,7 @@ pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
             }
 
             if (st.pItem.pInventory != null) {
-                d2.logMsg("saveStashFile: Serialized socketed item 0x{X:08} on page {d}: bytes={d}", .{
+                d2.logDebug("saveStashFile: Serialized socketed item 0x{X:08} on page {d}: bytes={d}", .{
                     st.pItem.dwUnitId, p_idx, bytes_written,
                 });
             }
@@ -893,8 +892,8 @@ pub fn saveStashFile(pPlayer: *d2.UnitAny, s: *PlayerSession) void {
     // Atomic Replace
     if (d2.moveFile(tmp_path, stash_path)) {
         s.is_dirty = false;
-        d2.logMsg("saveStashFile: Successfully saved {d} items across pages 2..{d} to {s}", .{
-            total_items_saved, s.max_pages, stash_path,
+        d2.logMsg("Saved stash {s}: {d} items (pages 2..{d})", .{
+            std.mem.sliceTo(&s.char_name, 0), total_items_saved, s.max_pages,
         });
     } else {
         d2.logMsg("saveStashFile: FAILED to move {s} to {s}!", .{ tmp_path, stash_path });
@@ -1009,7 +1008,7 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
                     // Check if parent item has socketed child items
                     const socket_count = @as(*align(1) const u32, @ptrCast(&item_hdr_buf[0x14])).*;
                     if (socket_count > 0 and bytes_consumed > 0 and bytes_consumed < item_hdr.data_len) {
-                        d2.logMsg("loadStashFile: Item 0x{X:08} has {d} socketed items (total len={d}, base consumed={d})", .{
+                        d2.logDebug("loadStashFile: Item 0x{X:08} has {d} socketed items (total len={d}, base consumed={d})", .{
                             item.dwUnitId, socket_count, item_hdr.data_len, bytes_consumed,
                         });
                         var stream_offset = bytes_consumed;
@@ -1026,7 +1025,7 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
                             const pChild = d2.loadItemUnit(game, item_buf[stream_offset..].ptr, remaining, &child_hdr_buf, &child_consumed);
                             if (pChild) |child| {
                                 d2.attachSocketItem(game, pPlayer, child, item);
-                                d2.logMsg("loadStashFile: Attached socket item {d}/{d} (ID=0x{X:08}, len={d}) to parent 0x{X:08}", .{
+                                d2.logDebug("loadStashFile: Attached socket item {d}/{d} (ID=0x{X:08}, len={d}) to parent 0x{X:08}", .{
                                     s_idx + 1, socket_count, child.dwUnitId, child_consumed, item.dwUnitId,
                                 });
                             } else {
@@ -1042,7 +1041,7 @@ pub fn loadStashFile(pGame: ?*anyopaque, pPlayer: *d2.UnitAny, s: *PlayerSession
                             if ((pItemData.dwItemFlags & 0x04000000) != 0) {
                                 if (d2.isRunewordComplete(item) == 0) {
                                     d2.applyRuneword(game, pPlayer, item);
-                                    d2.logMsg("loadStashFile: Applied runeword properties to item 0x{X:08}", .{ item.dwUnitId });
+                                    d2.logDebug("loadStashFile: Applied runeword properties to item 0x{X:08}", .{ item.dwUnitId });
                                 }
                             }
                         }

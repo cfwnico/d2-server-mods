@@ -18,4 +18,11 @@ pub fn build(b: *std.Build) void {
     });
 
     b.installArtifact(lib);
+
+    // Also copy to bin/ for deployment
+    const copy_dll = b.addInstallFile(lib.getEmittedBin(), "../bin/ladder_items.dll");
+    b.getInstallStep().dependOn(&copy_dll.step);
+
+    const copy_pdb = b.addInstallFile(lib.getEmittedPdb(), "../bin/ladder_items.pdb");
+    b.getInstallStep().dependOn(&copy_pdb.step);
 }
