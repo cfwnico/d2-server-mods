@@ -65,6 +65,8 @@ pub const Config = struct {
     multiplier: u32 = 3,
     wave_multipliers: [5]u32 = [_]u32{ 0, 0, 0, 0, 0 },
     spawn_spread: i32 = 2,
+    chamber_baal_count: u32 = 1,
+    chamber_baal_spread: i32 = 3,
     log_verbose: bool = true,
 
     pub fn load() Config {
@@ -96,6 +98,12 @@ pub const Config = struct {
 
         const spread = GetPrivateProfileIntA(sec, "SpawnSpread", 2, path);
         cfg.spawn_spread = @as(i32, @intCast(std.math.clamp(spread, 0, 10)));
+
+        const chamber_count = GetPrivateProfileIntA(sec, "ChamberBaalCount", 1, path);
+        cfg.chamber_baal_count = std.math.clamp(chamber_count, 1, 20);
+
+        const chamber_spread = GetPrivateProfileIntA(sec, "ChamberBaalSpread", 3, path);
+        cfg.chamber_baal_spread = @as(i32, @intCast(std.math.clamp(chamber_spread, 0, 10)));
 
         cfg.log_verbose = GetPrivateProfileIntA(sec, "LogVerbose", 1, path) != 0;
 

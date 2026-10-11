@@ -38,6 +38,40 @@ pub export fn Hook_PresetSpawnCall() callconv(.naked) void {
     );
 }
 
+/// Naked assembly hook at 0x0054E761 (Call Site of D2Game_SpawnPresetMonster)
+/// Intercepts the original stdcall:
+///   EDI = classId (e.g. 544 for Baal Crab)
+///   Stack: [pGame, pRoom, nPosX, nPosY, dwMode]
+/// Invokes spawner.onPresetSpawnMonster(pGame, pRoom, nPosX, nPosY, dwClassId, dwMode)
+/// Replaces returned UnitAny* in saved EAX, cleans up 5 stack arguments with ret 20
+pub export fn Hook_PresetMonsterSpawnCall() callconv(.naked) void {
+    asm volatile (
+        \\pushal
+        \\pushfl
+        // Stack layout after pushal (32 bytes) + pushfl (4 bytes) = 36 bytes:
+        // [esp + 36] = ret_addr (0x0054E766)
+        // [esp + 40] = pGame
+        // [esp + 44] = pRoom
+        // [esp + 48] = nPosX
+        // [esp + 52] = nPosY
+        // [esp + 56] = dwMode
+        \\pushl 56(%%esp)         // arg6: dwMode
+        \\pushl %%edi             // arg5: dwClassId (from EDI)
+        \\pushl 60(%%esp)         // arg4: nPosY ([esp + 52 + 8 = 60])
+        \\pushl 60(%%esp)         // arg3: nPosX ([esp + 48 + 12 = 60])
+        \\pushl 60(%%esp)         // arg2: pRoom ([esp + 44 + 16 = 60])
+        \\pushl 60(%%esp)         // arg1: pGame ([esp + 40 + 20 = 60])
+        \\call %[on_spawn:P]
+        \\add $24, %%esp
+        \\popfl
+        \\movl %%eax, 28(%%esp)
+        \\popal
+        \\ret $20
+        :
+        : [on_spawn] "X" (&spawner.onPresetSpawnMonster),
+    );
+}
+
 pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPVOID) callconv(.winapi) win.BOOL {
     _ = hinst;
     _ = reserved;
@@ -51,11 +85,13 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
 
         spawner.g_config = cfg.Config.load();
 
-        logger.logMsg("Config: Enabled={d}, HellOnly={d}, Multiplier={d}x, Spread={d}, Verbose={d}\n", .{
+        logger.logMsg("Config: Enabled={d}, HellOnly={d}, Multiplier={d}x, ChamberBaal={d}x, Spread={d}/{d}, Verbose={d}\n", .{
             @as(u32, if (spawner.g_config.enabled) 1 else 0),
             @as(u32, if (spawner.g_config.hell_only) 1 else 0),
             spawner.g_config.multiplier,
+            spawner.g_config.chamber_baal_count,
             spawner.g_config.spawn_spread,
+            spawner.g_config.chamber_baal_spread,
             @as(u32, if (spawner.g_config.log_verbose) 1 else 0),
         });
 
@@ -68,12 +104,24 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
                 d2.ADDR_CALL_SITE_PRESET_SPAWN,
             });
         }
+
+        if (d2.hookCallSitePresetMonsterSpawn(&Hook_PresetMonsterSpawnCall)) {
+            logger.logMsg("Successfully hooked PresetMonsterSpawnCall at 0x{X:08}!\n", .{
+                d2.ADDR_CALL_SITE_PRESET_MONSTER_SPAWN,
+            });
+        } else {
+            logger.logMsg("FAILED to hook PresetMonsterSpawnCall at 0x{X:08}!\n", .{
+                d2.ADDR_CALL_SITE_PRESET_MONSTER_SPAWN,
+            });
+        }
+
         logger.flushLogBuffer();
     }
 
     if (reason == 0) { // DLL_PROCESS_DETACH
         _ = d2.unhookCallSitePresetSpawn();
-        logger.logMsg("Baal Waves Mod detached. Restored original call site.\n", .{});
+        _ = d2.unhookCallSitePresetMonsterSpawn();
+        logger.logMsg("Baal Waves Mod detached. Restored original call sites.\n", .{});
         logger.closeLog();
     }
 
