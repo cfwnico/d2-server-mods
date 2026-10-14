@@ -434,6 +434,26 @@ pub fn callNativeSpawnPortal(
     );
 }
 
+pub fn warpUnitToLevel(pGame: ?*anyopaque, pUnit: ?*UnitAny, level_id: u32, mask: u32) void {
+    var args = [2]u32{
+        level_id,
+        mask,
+    };
+    asm volatile (
+        \\pushl 4(%[args])
+        \\pushl (%[args])
+        \\movl %[game], %%ecx
+        \\movl %[unit], %%edx
+        \\movl $0x0053AEC0, %%eax
+        \\call *%%eax
+        :
+        : [args] "r" (&args),
+          [game] "r" (@intFromPtr(pGame)),
+          [unit] "r" (@intFromPtr(pUnit)),
+        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
+    );
+}
+
 /// Charon style PortalTo: spawn a red portal from pUnit's room to `level_id` (same act).
 pub fn spawnRaidPortal(pGame: *D2GameStrc, pUnit: *UnitAny, level_id: i32) ?*UnitAny {
     const room = getUnitRoom1(pUnit) orelse return null;

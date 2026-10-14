@@ -166,7 +166,10 @@ pub fn onCubePacketPre(pGameAddr: usize, pPlayerAddr: usize, pPacketAddr: usize,
         }
     }
 
-    const item1 = matched_input1 orelse return 0;
+    const item1 = matched_input1 orelse {
+        d2.sendServerMessage(pPlayer, "【深渊结界】深渊国度仅允许合成深渊副本门票！", 0x01);
+        return 1;
+    };
 
     // Check optional second input
     var matched_input2: ?CubeItem = null;
@@ -178,7 +181,10 @@ pub fn onCubePacketPre(pGameAddr: usize, pPlayerAddr: usize, pPacketAddr: usize,
                 break;
             }
         }
-        if (matched_input2 == null) return 0;
+        if (matched_input2 == null) {
+            d2.sendServerMessage(pPlayer, "【深渊结界】深渊国度仅允许合成深渊副本门票！", 0x01);
+            return 1;
+        }
     }
 
     // Check one attempt per game
@@ -236,38 +242,74 @@ pub fn onInteractPacket(pGameAddr: usize, pPlayerAddr: usize, pPacketAddr: usize
     const dwType = std.mem.readInt(u32, pPktBytes[1..5], .little);
     const dwUnitId = std.mem.readInt(u32, pPktBytes[5..9], .little);
 
-    if (dwType != 2) return 0; // Only check Objects (type 2)
-
     const pGame: *d2.D2GameStrc = @ptrFromInt(pGameAddr);
+    const pPlayer: *d2.UnitAny = @ptrFromInt(pPlayerAddr);
+    const current_level = d2.getUnitLevelNo(pPlayer);
     const state = findState(pGame.nToken) orelse return 0;
 
-    if (!state.portal_spawned or dwUnitId != state.portal_guid) return 0;
-
-    const pPlayer: *d2.UnitAny = @ptrFromInt(pPlayerAddr);
-
-    // Single-player restriction: Only opener can enter
-    if (cur_cfg.single_player_only and pPlayer.dwUnitId != state.opener_guid) {
-        d2.sendServerMessage(pPlayer, "【深渊结界】此传送门已被古老契约绑定，仅限开启者单人进入！", 0x01);
-        logger.logMsg("Game 0x{X:08}: Blocked player GUID {d} from entering Raid Portal (opener is {d}).\n", .{
-            pGame.nToken,
-            pPlayer.dwUnitId,
-            state.opener_guid,
-        });
-        return 1; // Block!
+    // 1. NPC Interaction Seal in Town (Harrogath Level 109)
+    if (dwType == 1) { // Monster / NPC
+        if (current_level == 109) {
+            d2.sendServerMessage(pPlayer, "【深渊结界】深渊领域内所有NPC已被封印，无法进行对话或交易！", 0x01);
+            return 1; // Block NPC interaction!
+        }
+        return 0;
     }
 
-    if (pPlayer.dwUnitId == state.opener_guid) {
-        if (!state.player_in_raid) {
-            state.player_in_raid = true;
-            d2.sendServerMessage(pPlayer, "【深渊领域】你已踏入毁灭之座，深渊封印已开启，无法使用回城卷轴！", 0x08);
-            logger.logMsg("Game 0x{X:08}: Opener GUID {d} stepped through Raid Portal into Throne of Destruction!\n", .{
-                pGame.nToken,
-                state.opener_guid,
-            });
+    // 2. Object Interaction Seal
+    if (dwType == 2) { // Objects
+        // If it's our raid red portal:
+        if (state.portal_spawned and dwUnitId == state.portal_guid) {
+            // Single-player restriction: Only opener can enter
+            if (cur_cfg.single_player_only and pPlayer.dwUnitId != state.opener_guid) {
+                d2.sendServerMessage(pPlayer, "【深渊结界】此传送门已被古老契约绑定，仅限开启者单人进入！", 0x01);
+                logger.logMsg("Game 0x{X:08}: Blocked player GUID {d} from entering Raid Portal (opener is {d}).\n", .{
+                    pGame.nToken,
+                    pPlayer.dwUnitId,
+                    state.opener_guid,
+                });
+                return 1; // Block!
+            }
+
+            if (pPlayer.dwUnitId == state.opener_guid) {
+                if (!state.player_in_raid) {
+                    state.player_in_raid = true;
+                    d2.sendServerMessage(pPlayer, "【深渊领域】你已踏入毁灭之座，深渊封印已开启，无法使用回城卷轴！", 0x08);
+                    logger.logMsg("Game 0x{X:08}: Opener GUID {d} stepped through Raid Portal into Throne of Destruction!\n", .{
+                        pGame.nToken,
+                        state.opener_guid,
+                    });
+                }
+            }
+            return 0; // Allow opener to enter
+        }
+
+        // Inside Harrogath (Level 109): Block Waypoint and other objects, allow only Personal Stash (267)
+        if (current_level == 109) {
+            var is_stash = false;
+            const game_addr = @intFromPtr(pGame);
+            const bucket_idx = dwUnitId & 127;
+            // Unit hash collection: type 0=player(+0x00), type 1=monster(+0x200), type 2=object(+0x400)
+            const bucket_ptr: *const ?*d2.UnitAny = @ptrFromInt(game_addr + 0x1120 + 0x400 + bucket_idx * @sizeOf(usize));
+            var curr_obj = bucket_ptr.*;
+            while (curr_obj) |obj| {
+                if (obj.dwType == 2 and obj.dwUnitId == dwUnitId) {
+                    if (obj.dwTxtFileNo == 267) { // Bank / Personal Stash
+                        is_stash = true;
+                    }
+                    break;
+                }
+                curr_obj = obj.pListNext;
+            }
+
+            if (is_stash) return 0; // Allow Stash!
+
+            d2.sendServerMessage(pPlayer, "【深渊结界】小站及其他物体已被空间封印，无法传送！", 0x01);
+            return 1; // Block waypoints / other objects
         }
     }
 
-    return 0; // Allow opener to enter
+    return 0;
 }
 
 /// Handle SERVER_SpawnPortal: blocks blue Town Portals in Level 131 / 132
@@ -509,8 +551,37 @@ pub fn onGameTick(pGameAddr: usize) callconv(.c) void {
     if (pGameAddr == 0) return;
 
     const pGame: *d2.D2GameStrc = @ptrFromInt(pGameAddr);
-    const state = findState(pGame.nToken) orelse return;
+    const cur_cfg = getConfig();
+    if (!cur_cfg.enabled) return;
 
+    // 1. Scene Restriction Enforcement (Runs every 10 frames = ~0.4s)
+    // Only levels 109 (Harrogath), 131 (Throne), and 132 (Chamber) are allowed!
+    if (pGame.dwGameFrame % 10 == 0) {
+        const game_addr = @intFromPtr(pGame);
+        var b: usize = 0;
+        while (b < 128) : (b += 1) {
+            const b_ptr: *const ?*d2.UnitAny = @ptrFromInt(game_addr + 0x1120 + b * @sizeOf(usize));
+            var pU = b_ptr.*;
+            while (pU) |u| {
+                if (u.dwType == 0) { // Player
+                    const lvl = d2.getUnitLevelNo(u);
+                    if (lvl != 0 and lvl != 109 and lvl != 131 and lvl != 132) {
+                        d2.warpUnitToLevel(@ptrCast(pGame), u, 109, 0);
+                        d2.sendServerMessage(u, "【深渊禁制】禁止离开城镇，深渊结界已将你强制遣返！", 0x01);
+                        logger.logMsg("Game 0x{X:08}: Player GUID {d} stepped outside allowed zones into level {d}! Warped back to Harrogath.\n", .{
+                            pGame.nToken,
+                            u.dwUnitId,
+                            lvl,
+                        });
+                    }
+                }
+                const n_ptr: *const ?*d2.UnitAny = @ptrFromInt(@intFromPtr(u) + 0xE4);
+                pU = n_ptr.*;
+            }
+        }
+    }
+
+    const state = findState(pGame.nToken) orelse return;
     if (!state.countdown_active) return;
 
     if (state.countdown_frames > 0) {
