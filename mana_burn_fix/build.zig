@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .linkage = .dynamic,
-        .name = "paged_stash",
+        .name = "mana_burn_fix",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
@@ -19,7 +19,11 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(lib);
 
-    // Also copy to bin/ for deployment
-    const copy_dll = b.addInstallFile(lib.getEmittedBin(), "../bin/paged_stash.dll");
+    // Copy to bin/ for deployment
+    const copy_dll = b.addInstallFile(lib.getEmittedBin(), "../bin/mana_burn_fix.dll");
     b.getInstallStep().dependOn(&copy_dll.step);
+
+    // Copy PDB debug symbols
+    const copy_pdb = b.addInstallFile(lib.getEmittedPdb(), "../bin/mana_burn_fix.pdb");
+    b.getInstallStep().dependOn(&copy_pdb.step);
 }

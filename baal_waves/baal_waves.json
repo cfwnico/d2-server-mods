@@ -1,0 +1,432 @@
+{
+  "general": {
+    "enabled": true,
+    "hell_only": true,
+    "fallback_multiplier": 3,
+    "spawn_spread": 2,
+    "chamber_baal_count": 3,
+    "chamber_baal_spread": 2,
+    "auto_exit_seconds": 0,
+    "log_verbose": true
+  },
+  "ticket": {
+    "enabled": true,
+    "item_code": "key ",
+    "item_name": "钥匙 (Skeleton Key)",
+    "consume": true
+  },
+  "messages": {
+    "raid_activated": "【深渊觉醒】检测到献祭信物【钥匙】！深渊远古首领已被唤醒！",
+    "fallback_mode": "",
+    "super_baal_spawn": "【终极决战】深渊超级巴尔降临世界之石大厅！勇士，斩杀毁灭之王吧！",
+    "super_baal_defeat": "【深渊大捷】伟大的勇士成功斩杀毁灭之王！无上神物【灵药】已现世！祝贺勇士凯旋！",
+    "wave5_cleared": "【深渊五波已肃清】巴尔狂笑着退入了世界之石大厅！勇士们，踏入红门，迎接终极决战！",
+    "countdown_tick": "【系统倒计时】深渊大殿将在 {d} 秒后强制关闭并安全保存角色！",
+    "countdown_expired": "【系统通知】深渊倒计时结束，正在保存角色并退出游戏...",
+    "boss_killed_white_base": "【深渊首领陨落】已掉落 3 件精英符文底材白色装备！",
+    "boss_killed_eth_white_base": "【深渊首领陨落】已掉落 3 件精英无形(ETH)符文底材白色装备！",
+    "boss_killed_unique": "【深渊首领陨落】已掉落 {d} 件精英级暗金装备！"
+  },
+  "waves": [
+    {
+      "wave_index": 1,
+      "name": "【深渊第一波：幽冥游侠与极寒自爆】血鸦 & 超级衣卒尔 & 召唤者 & 自爆娃娃",
+      "drop_type": "white_base",
+      "drop_count": 3,
+      "boss_kill_msg": "【第一波首领陨落】已掉落 3 件精英符文底材白色装备！",
+      "monsters": [
+        {
+          "name": "幽冥游侠·血鸦 (40级祝福瞄准/法力燃烧/传送)",
+          "class_id": 267,
+          "is_boss": true,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 2.0,
+          "dmg_mult": 2.0,
+          "aura": {
+            "skill_id": 108,
+            "level": 40
+          },
+          "spread": 2,
+          "enchants": [
+            6,
+            25,
+            26,
+            27
+          ]
+        },
+        {
+          "name": "超级衣卒尔 (极寒冰甲与传送霜冻)",
+          "class_id": 706,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 2.0,
+          "spread": 2,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "赫拉迪姆·召唤者 (冰火风暴与衰弱诅咒)",
+          "class_id": 250,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 18,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "spread": 2,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "极速自爆冥河娃娃 (特别快速/2倍HP自爆反伤)",
+          "class_id": 216,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 8,
+          "hp_mult": 2.0,
+          "dmg_mult": 1.0,
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "wave_index": 2,
+      "name": "【深渊第二波：暗黑降临与混沌议会】超级暗黑破坏神 & 混沌三统领 & 遗忘骑士",
+      "drop_type": "eth_white_base",
+      "drop_count": 3,
+      "boss_kill_msg": "【第二波首领陨落】已掉落 3 件精英无形(ETH)符文底材白色装备！",
+      "monsters": [
+        {
+          "name": "超级暗黑破坏神 (40级专注光环/毁灭火风暴)",
+          "class_id": 705,
+          "is_boss": true,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 1.0,
+          "dmg_mult": 1.0,
+          "aura": {
+            "skill_id": 113,
+            "level": 40
+          },
+          "spread": 0,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "西希之王 (特别快速/传送游走)",
+          "class_id": 312,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 37,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "spread": 2,
+          "enchants": [
+            6,
+            26,
+            27
+          ]
+        },
+        {
+          "name": "雄伟的混沌大臣 (40级神圣冰冻/法力燃烧)",
+          "class_id": 306,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 38,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "aura": {
+            "skill_id": 114,
+            "level": 40
+          },
+          "spread": 2,
+          "enchants": [
+            6,
+            25,
+            27
+          ]
+        },
+        {
+          "name": "灵魂传播者 (地狱火海/法力燃烧)",
+          "class_id": 362,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 36,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "spread": 2,
+          "enchants": [
+            6,
+            25,
+            27
+          ]
+        },
+        {
+          "name": "混沌遗忘骑士 (衰老/伤害加深/降低抗性)",
+          "class_id": 312,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 6,
+          "hp_mult": 2.0,
+          "dmg_mult": 1.0,
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "wave_index": 3,
+      "name": "【深渊第三波：极寒重锤与毁灭仆从】超级督瑞尔 & 力量海法斯特 & 李斯特与毁灭仆从",
+      "drop_type": "unique",
+      "drop_count": 2,
+      "boss_kill_msg": "【第三波首领陨落】已掉落 2 件精英级暗金装备！",
+      "monsters": [
+        {
+          "name": "超级督瑞尔 (40级神圣冰冻/法力燃烧)",
+          "class_id": 708,
+          "is_boss": true,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 2.0,
+          "dmg_mult": 2.0,
+          "aura": {
+            "skill_id": 114,
+            "level": 40
+          },
+          "spread": 0,
+          "enchants": [
+            6,
+            25,
+            27
+          ]
+        },
+        {
+          "name": "海法斯特·盔甲制作者 (40级力量光环/特别强壮)",
+          "class_id": 409,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 41,
+          "count": 1,
+          "hp_mult": 2.0,
+          "dmg_mult": 2.0,
+          "aura": {
+            "skill_id": 98,
+            "level": 40
+          },
+          "spread": 2,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "痛楚的李斯特 (恐龙之王/重击击退)",
+          "class_id": 571,
+          "is_boss": false,
+          "is_super_unique": true,
+          "super_unique_id": 65,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 2.0,
+          "spread": 2,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "毁灭仆从 (狂暴重击推挤)",
+          "class_id": 571,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 5,
+          "hp_mult": 3.0,
+          "dmg_mult": 2.0,
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "wave_index": 4,
+      "name": "【深渊第四波：猩红狂澜与近战破壁】折磨女王·莉莉丝 & 狂热死亡之王 & 毒蝮",
+      "drop_type": "unique",
+      "drop_count": 2,
+      "boss_kill_msg": "【第四波首领陨落】已掉落 2 件精英级暗金装备！",
+      "monsters": [
+        {
+          "name": "折磨女王·莉莉丝 (40级净化光环)",
+          "class_id": 707,
+          "is_boss": true,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "aura": {
+            "skill_id": 109,
+            "level": 40
+          },
+          "spread": 0,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "双斧狂乱·死亡之王 (40级狂热光环)",
+          "class_id": 510,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 4,
+          "hp_mult": 2.0,
+          "dmg_mult": 1.5,
+          "aura": {
+            "skill_id": 122,
+            "level": 40
+          },
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "神殿利爪毒蝮 (剧毒穿透/高伤毒云)",
+          "class_id": 597,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 6,
+          "hp_mult": 2.5,
+          "dmg_mult": 1.0,
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        }
+      ]
+    },
+    {
+      "wave_index": 5,
+      "name": "【深渊第五波：地狱狂澜与憎恨终局】超级墨菲斯托 & 深渊雷魂 & 狂暴电鬼军团",
+      "drop_type": "unique",
+      "drop_count": 2,
+      "boss_kill_msg": "【第五波首领陨落】已掉落 2 件精英级暗金装备！",
+      "monsters": [
+        {
+          "name": "超级墨菲斯托 (40级审判光环)",
+          "class_id": 704,
+          "is_boss": true,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 1,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "aura": {
+            "skill_id": 123,
+            "level": 40
+          },
+          "spread": 0,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "深渊湮灭雷魂 (极速穿刺/吸蓝)",
+          "class_id": 640,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 2,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "spread": 3,
+          "enchants": [
+            6,
+            27
+          ]
+        },
+        {
+          "name": "狂暴电鬼精锐 (连锁闪电/电光齐射)",
+          "class_id": 641,
+          "is_boss": false,
+          "is_super_unique": false,
+          "super_unique_id": 0,
+          "count": 12,
+          "hp_mult": 3.0,
+          "dmg_mult": 1.0,
+          "spread": 4,
+          "enchants": [
+            6,
+            27
+          ]
+        }
+      ]
+    }
+  ],
+  "final_boss": {
+    "name": "【深渊终极决战：超级巴尔】",
+    "class_id": 544,
+    "dest_level": 131,
+    "count": 1,
+    "hp_mult": 1.0,
+    "dmg_mult": 1.0,
+    "aura": {
+      "skill_id": 122,
+      "level": 15
+    },
+    "drops": [
+      {
+        "name": "灵药 (Elixir)",
+        "code": "elx ",
+        "count": 1,
+        "quality": 2,
+        "ilvl": 99
+      },
+      {
+        "name": "英雄旗帜 (Standard of Heroes)",
+        "code": "std ",
+        "count": 1,
+        "quality": 2,
+        "ilvl": 90
+      }
+    ],
+    "enchants": [
+      6,
+      27
+    ]
+  }
+}

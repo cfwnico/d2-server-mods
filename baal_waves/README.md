@@ -240,3 +240,17 @@ zig build
 [baal_waves] Game token 0x00010042: Worldstone Chamber spawned 3/3 Baals (diff=2)
 [baal_waves] ========================================================================
 ```
+
+
+### 7.2 深渊副本奖励掉落日志范例 (Abyss Raid Rewards Log)
+
+`
+[baal_waves] Game 0x00010042: ==================== ABYSS WAVE 1 REWARD DROPS ====================
+[baal_waves] Game 0x00010042: Wave Boss slain (GUID 1024, Wave: 【深渊第一波：猩红狂澜与近战破壁】). Spawning 3 white_base rewards:
+[baal_waves] Game 0x00010042:   [Drop 1/3] Elite White Base (白色底材) | Name: Archon Plate (执政官铠甲) | Code: [utp ] | Quality: Superior(3) | Sockets: 4 | Non-ETH | iLvl: 85 | ItemGUID: 5012 at (15092, 5028)
+[baal_waves] Game 0x00010042:   [Drop 2/3] Elite White Base (白色底材) | Name: Giant Thresher (鲛尾巨斧) | Code: [7tr ] | Quality: Superior(3) | Sockets: 4 | Non-ETH | iLvl: 85 | ItemGUID: 5013 at (15093, 5029)
+[baal_waves] Game 0x00010042:   [Drop 3/3] Elite White Base (白色底材) | Name: Monarch (统治者大盾) | Code: [uit ] | Quality: Superior(3) | Sockets: 4 | Non-ETH | iLvl: 85 | ItemGUID: 5014 at (15091, 5027)
+[baal_waves] Game 0x00010042: Wave 1 fixed rewards complete (3 items).
+[baal_waves] Game 0x00010042: ========================================================================
+[baal_waves] Game 0x00010042: Lilith (GUID 1024) slain! Native quest organ dropped: Diablo's Horn (dhn).
+`
