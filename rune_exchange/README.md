@@ -11,7 +11,7 @@
 - **不可回购与原生防刷**：售出的装备/33#符文由引擎原生直接销毁，**绝对无法从 NPC 商店回购**，彻底杜绝刷取漏洞。
 - **正常结算金币**：玩家出售装备时，游戏原生金币结算流程不受影响，正常获得金币奖励。
 - **NPC 货架即时刷新**：NPC 商店页面会立即刷新出置换生成的指定随机符文（默认 18#~30#，可自由配置至 33#），供玩家在商店中正常回购。
-- **聊天栏系统提示**：置换成功后，服务器会向该玩家客户端发送一条醒目的绿色英文公告提示；DC 触发时向全房发送金色经典广播 `"Diablo Walks the Earth"` 并向玩家发送绿色指引。
+- **聊天栏系统提示**：置换成功后向玩家发送醒目的绿色系统提示（支持中英双语 GBK 编码）；DC 触发时向全房广播金色 `"Diablo Walks the Earth"` 提示。
 - **全动态热重载（Hot-Reload）**：无需重启游戏服务端进程或容器 Pod，修改 `rune_exchange.ini` 后在下一次售卖交易时立即生效（基于文件写入时间戳检测，零多余磁盘 I/O 负担）。
 - **纯服务端实现**：遵循 MODDING 规范，客户端无需安装任何补丁或修改，原版客户端即可完美兼容体验。
 
@@ -27,13 +27,14 @@ release/
     │   ├── rune_exchange.pdb          # 调试符号文件
     │   └── rune_exchange.ini          # 默认运行时配置文件
     ├── src/                           # 完整源代码目录
-    │   ├── main.zig                   # DLLMain 入口、0x33 裸函数拦截与怪物生成拦截
+    │   ├── main.zig                   # DLLMain 入口/卸载、0x33 链式裸汇编拦截与怪物生成拦截
     │   ├── exchange.zig               # 置换核心逻辑、过滤检查、防刷处理与随机抽取
-    │   ├── dc_core.zig                # 超级暗黑破坏神核心逻辑、房间状态追踪与怪物体型替换
-    │   ├── d2engine.zig               # 1.14d 引擎内存地址、数据结构、安全广播及工具函数
-    │   └── config.zig                 # INI 配置文件读取（支持置换与DC双配置）与热重载
-    ├── build.zig                      # Zig 自动化构建工程脚本
-    ├── rune_exchange.ini              # 配置文件模板
+    │   ├── dc_core.zig                # 超级暗黑破坏神核心逻辑、房间状态机与并发占位
+    │   ├── d2engine.zig               # 1.14d 引擎内存地址、数据结构、玩家身份提取与安全广播
+    │   ├── config.zig                 # INI 配置文件读取（支持置换与DC双配置）与热重载
+    │   ├── logger.zig                 # 北京时间 (UTC+8) + [acc/char] 独立锁轮转日志 (10MB)
+    │   └── prng.zig                   # SplitMix32 / MurmurHash3 伪随机数模块
+    ├── build.zig                      # Zig 构建与自动化单元测试脚本（同步输出 DLL + PDB）
     └── README.md                      # 本文档
 ```
 
@@ -211,12 +212,13 @@ python temp/deploy_mod.py
 - **编译器**：Zig 0.16.0 (或更高兼容版本)
 - **目标架构**：`i386-windows-gnu` / `x86-windows`
 
-### 编译命令
-在 `release/rune_exchange/` 目录下执行：
+### 测试与编译命令
+在 `rune_exchange/` 目录下执行：
 ```bash
-zig build
+zig build test
+zig build -Doptimize=ReleaseSafe
 ```
-编译产物将自动生成于 `zig-out/bin/rune_exchange.dll`。
+编译产物 `rune_exchange.dll` 与 `rune_exchange.pdb` 将同步输出至 `zig-out/bin/` 及 `bin/`。
 
 ---
 

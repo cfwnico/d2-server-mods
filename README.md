@@ -8,7 +8,7 @@
 
 ```
 release/
-├── Cube_Enhance/    # 赫拉迪克方块综合增强插件（暗金重Roll、四阶灵气附魔、Ebug打孔等）
+├── cube_enhance/    # 赫拉迪克方块综合增强插件（暗金重Roll、暗金单变量提满、四阶灵气附魔、Ebug打孔等）
 ├── ladder_items/    # 天梯专属物品与符文之语解锁插件（23个符文之语、方块升级、暗金掉落）
 ├── rune_exchange/   # NPC 出售暗金置换符文与超级暗黑破坏神（DC）单房间触发二合一插件
 ├── paged_stash/     # 纯服务端 20 页虚拟储藏箱插件（符文之语/插槽完整支持、20s高频存盘脱耦、无损平移）
@@ -28,7 +28,7 @@ release/
 | **Server Announcement** | [announcement/](announcement/) | `bin/announcement.dll`<br>`bin/announcement.ini` | **全功能服务端公告广播插件**：<br>1. **进服/创房专属公告推送**：玩家进入房间或创建新房间时，定向推送若干条欢迎与规则公告（最多 10 条）；<br>2. **房间生命周期定时广播**：按设定的时间间隔（如每 5 分钟）向全房广播，支持**轮播 (Round-Robin)、伪随机 (Random)、全推 (All)** 三种播放模式；<br>3. **丰富自定义文字颜色**：支持友好英文名称（`gold`, `green`, `orange`, `yellow`, `red`, `blue`, `white`, `purple` 等）与数字色号（0~11）；<br>4. **中英文双语支持**：Packet 0x26 原版系统聊天协议无缝兼容中文版客户端与英文客户端；<br>5. **毫秒级热重载与客户端零补丁**：修改 INI 即时生效，客户端完全无需安装补丁。 |
 | **Cow Portal Repeatable** | [cow_portal/](cow_portal/) | `bin/cow_portal.dll`<br>`bin/cow_portal.ini` | **无限开启秘密奶牛关插件**：<br>1. **击杀牛王后无限开启红门**：彻底解除原版击杀母牛之王后无法开启红门的永久惩罚，罗格营地方块合成维特之脚+回城书永久有效；<br>2. **三难度全覆盖**：普通/噩梦/地狱三难度全部生效，支持 INI 难度模式控制；<br>3. **三位一体安全机制**：核心开门校验放行 + 历史老角色存档标记自动清理 + 牛王死亡写标阻断，零客户端补丁，保留牛王正常掉落。 |
 | **Larzuk Infinite Socket** | [larzuk_socket/](larzuk_socket/) | `bin/larzuk_socket.dll`<br>`bin/larzuk_socket.ini` | **拉苏克打孔任务无限重复插件**：<br>1. **地狱打孔永久常驻**：击杀山克后打孔菜单永久可用；<br>2. **原版机制保留**：原版孔数规则、0消耗、安全放掉落崩溃保护。 |
-| **Cube Enhance** | [Cube_Enhance/](Cube_Enhance/) | `bin/Cube_Enhance.dll`<br>`bin/Cube_Enhance.ini` | **赫拉迪克方块综合增强引擎插件**：双向汇编 Trampoline 包装 Hook 0x4F，避免多插件冲突。已完整集成：<br>1. **暗金装备全变量重 Roll**（保持 ilvl/个性化/无形，天然孔数重抽，打孔及镶嵌物安全保留）<br>2. **装备四阶随机灵气附魔**（原生 Stat 151，客户端免补丁即时显示蓝字，4 阶独立灵气池与权重）<br>3. **无形防具打孔防御增强 (Ebug Socket)**（优雅后置架构：暴雪原生引擎真实打孔消耗与孔数约束 + 后置根 StatList 纯白字 1.5 倍防御无缝加成） |
+| **Cube Enhance** | [cube_enhance/](cube_enhance/) | `bin/cube_enhance.dll`<br>`bin/cube_enhance.ini` | **赫拉迪克方块综合增强引擎插件**：链式双向汇编 Trampoline 包装 Hook 0x4F，避免多插件冲突。已完整集成：<br>1. **暗金装备全变量重 Roll**（保持 ilvl/个性化/无形，天然孔数重抽，打孔及镶嵌物原子回滚安全保留）<br>2. **暗金装备单变量最大化**（默认暗金 + 已辨识 SOJ + 溶解药剂，随机提满未满词条/升级防具底防，保留镶嵌物与个性化）<br>3. **装备四阶随机灵气附魔**（原生 Stat 151，客户端免补丁即时显示蓝字，4 阶独立灵气池与权重，失败不扣符文）<br>4. **无形防具打孔防御增强 (Ebug Socket)**（按房间+玩家隔离后置状态：暴雪原生引擎打孔 + 后置根 StatList 纯白字 1.5 倍防御无缝加成） |
 | **Ladder Items** | [ladder_items/](ladder_items/) | `bin/ladder_items.dll`<br>`bin/ladder_items.ini` | **纯服务端非天梯全面解锁**：<br>1. **全部 23 个天梯专属符文之语**（精神、眼光、无限、刚毅、悔恨等）<br>2. **天梯专属方块公式**（高阶符文合成、底材升级）<br>3. **天梯专属暗金装备掉落**（格利风之眼、死亡深度、泰瑞尔等）<br>延迟内存安全覆写，零时序冲突 |
 | **Rune Exchange & Diablo Clone** | [rune_exchange/](rune_exchange/) | `bin/rune_exchange.dll`<br>`bin/rune_exchange.ini` | **暗金换符文与超级暗黑（DC）二合一交易插件**：统一管理售卖封包 Hook 0x33 与 SuperUnique 怪物生成拦截，杜绝多插件冲突。<br>1. **暗金置换高级符文**：默认置换 18#~30#（可拓展至 33#），支持全难度全幕 NPC，防刷原生不可回购销毁，商店货架即时刷新，绿色系统广播提示，动态加权 PRNG 抽取；<br>2. **超级暗黑破坏神 (DC) 单房间触发**：地狱难度向任意商人售卖 33# 符文（Zod）100% 触发当前房间 DC 事件，全房金色广播 `"Diablo Walks the Earth"`，野外首个 SuperUnique 经典替换为超级暗黑（ID 333），100% 掉落毁灭小护身符（Annihilus），严格单房间隔离与 LRU 状态淘汰；<br>3. **全动态 INI 热重载与链式 Hook 零冲突**。 |
 | **Paged Stash** | [paged_stash/](paged_stash/) | `bin/paged_stash.dll`<br>`bin/paged_stash.ini` | **纯服务端 20 页虚拟翻页储藏箱**：<br>1. **双模快捷翻页**：支持聊天框快捷指令（`.page <N>`、`.p+`、`.p-`、`.stash`），支持大仓库常驻回城/辨识卷轴硬件按键点击翻页；<br>2. **符文之语与孔内镶嵌物原生支持**：官方二进制码流级联反序列化，完美支持“精神”剑、“韵律”盾等符文之语与插槽宝石/符文无损跨页存取与属性激活；<br>3. **影子镜像脱耦 20 秒高频存盘**：`onPreSave` 微秒级复位 Page 1，原版 `.d2s` 始终仅锚定第一页主力装备，整理大仓库零回退零抖动；<br>4. **Fail-Safe 未载入防空写与原子落盘**：`.stash.tmp` 配合 `MoveFileExA` 原子替换，数据零损坏；<br>5. **白名单与账号配额体系**：O(1) 内存哈希表秒级匹配，全链路小写规范化。 |
@@ -42,14 +42,13 @@ release/
 
 ```bash
 # 进入各插件子目录编译 ReleaseSafe 生产版本：
-cd release/Cube_Enhance && zig build -Doptimize=ReleaseSafe
-cd release/ladder_items && zig build -Doptimize=ReleaseSafe
-cd release/rune_exchange && zig build -Doptimize=ReleaseSafe
-cd release/paged_stash && zig build -Doptimize=ReleaseSafe
-cd release/baal_waves && zig build -Doptimize=ReleaseSafe
-cd release/larzuk_socket && zig build -Doptimize=ReleaseSafe
-cd release/cow_portal && zig build -Doptimize=ReleaseSafe
-cd release/announcement && zig build -Doptimize=ReleaseSafe
+cd cube_enhance && zig build -Doptimize=ReleaseSafe
+cd ladder_items && zig build -Doptimize=ReleaseSafe
+cd rune_exchange && zig build -Doptimize=ReleaseSafe
+cd baal_waves && zig build -Doptimize=ReleaseSafe
+cd larzuk_socket && zig build -Doptimize=ReleaseSafe
+cd cow_portal && zig build -Doptimize=ReleaseSafe
+cd announcement && zig build -Doptimize=ReleaseSafe
 ```
 编译产物（`.dll`、`.pdb` 符号文件）会自动输出至各自子目录下的 `bin/` 文件夹中。
 
@@ -81,7 +80,7 @@ cd release/announcement && zig build -Doptimize=ReleaseSafe
 ## 各插件独立技术文档索引
 
 详细技术原理、内存地址偏移、Hook 机制、INI 配置表、加权/随机算法数学模型与源码说明，请查阅各个插件目录下的技术文档：
-- [Cube Enhance 详细技术文档](Cube_Enhance/README.md)
+- [Cube Enhance 详细技术文档](cube_enhance/README.md)
 - [Ladder Items 详细技术文档](ladder_items/README.md)
 - [Rune Exchange & Diablo Clone 详细技术文档](rune_exchange/README.md)
 - [Paged Stash 详细技术文档与使用指南](paged_stash/README.md)

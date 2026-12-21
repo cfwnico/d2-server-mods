@@ -1,267 +1,243 @@
 const std = @import("std");
-const win = std.os.windows;
-const d2 = @import("d2engine.zig");
 const cfg_mod = @import("config.zig");
-const exchange = @import("exchange.zig");
+const prng_mod = @import("prng.zig");
 
-extern "kernel32" fn GetTickCount() callconv(.winapi) u32;
-
-// ============================================================================
-// Per-Room DC State Tracking
-// ============================================================================
-
+/// Per-room Diablo Clone lifecycle state (limit 1 DC per room).
 pub const GameDCState = struct {
     token: u32 = 0,
     used: bool = false,
-    dc_pending: bool = false, // Sold 33#, waiting to replace next SuperUnique
-    dc_triggered: bool = false, // Already triggered in this room (limit 1 per room)
+    dc_pending: bool = false, // Sold key item, waiting to replace next SuperUnique
+    dc_spawning: bool = false, // In-flight SpawnMonster claim (prevents concurrent double-DC)
+    dc_triggered: bool = false, // Triggered (or in-flight) in this room
     dc_spawned: bool = false, // Monster 333 has been spawned into game
     last_access: u32 = 0, // Monotonic counter for LRU eviction
 };
 
-const MAX_GAMES = 64;
-var registry: [MAX_GAMES]GameDCState = .{GameDCState{}} ** MAX_GAMES;
+pub const EvictionInfo = struct {
+    slot: usize,
+    old_token: u32,
+    old_access: u32,
+    new_token: u32,
+};
 
-var g_access_counter: u32 = 0;
+pub const TriggerDecision = union(enum) {
+    not_applicable,
+    wrong_difficulty: struct { actual: u8, required: u8 },
+    already_triggered,
+    roll_failed: struct { chance: u32 },
+    ready: struct { evicted: ?EvictionInfo },
+};
 
-pub fn getOrCreateState(token: u32) *GameDCState {
-    g_access_counter +%= 1;
+pub const MAX_GAMES: usize = 64;
 
-    // First pass: find existing entry for this game token
-    for (&registry) |*e| {
-        if (e.used and e.token == token) {
-            e.last_access = g_access_counter;
-            return e;
+/// Pure in-process 64-slot LRU registry for per-room Diablo Clone state.
+pub const DCRegistry = struct {
+    slots: [MAX_GAMES]GameDCState = .{GameDCState{}} ** MAX_GAMES,
+    access_counter: u32 = 0,
+
+    pub fn getOrCreate(self: *DCRegistry, token: u32) struct { state: *GameDCState, evicted: ?EvictionInfo } {
+        self.access_counter +%= 1;
+
+        for (&self.slots) |*e| {
+            if (e.used and e.token == token) {
+                e.last_access = self.access_counter;
+                return .{ .state = e, .evicted = null };
+            }
+        }
+        for (&self.slots) |*e| {
+            if (!e.used) {
+                e.* = .{ .token = token, .used = true, .last_access = self.access_counter };
+                return .{ .state = e, .evicted = null };
+            }
+        }
+
+        // Full: LRU eviction of least recently accessed slot
+        var oldest_idx: usize = 0;
+        var oldest_access: u32 = self.slots[0].last_access;
+        for (1..MAX_GAMES) |i| {
+            if (self.slots[i].last_access < oldest_access) {
+                oldest_access = self.slots[i].last_access;
+                oldest_idx = i;
+            }
+        }
+        const info = EvictionInfo{
+            .slot = oldest_idx,
+            .old_token = self.slots[oldest_idx].token,
+            .old_access = oldest_access,
+            .new_token = token,
+        };
+        self.slots[oldest_idx] = .{ .token = token, .used = true, .last_access = self.access_counter };
+        return .{ .state = &self.slots[oldest_idx], .evicted = info };
+    }
+
+    /// Look up existing room state and refresh LRU recency so active rooms are not evicted.
+    pub fn get(self: *DCRegistry, token: u32) ?*GameDCState {
+        for (&self.slots) |*e| {
+            if (e.used and e.token == token) {
+                self.access_counter +%= 1;
+                e.last_access = self.access_counter;
+                return e;
+            }
+        }
+        return null;
+    }
+
+    /// Evaluate whether selling `item_code` should trigger Diablo Clone in this room.
+    /// On `.ready`, atomically reserves `dc_triggered = true` to prevent double-triggers;
+    /// caller MUST call `confirmTriggered` after sell succeeds or `rollbackTrigger` on rejection.
+    pub fn tryReserveTrigger(
+        self: *DCRegistry,
+        dc_cfg: cfg_mod.DCConfig,
+        item_code: [4]u8,
+        difficulty: u8,
+        token: u32,
+        entropy: u32,
+        tick: u32,
+        rng: *prng_mod.Prng,
+    ) TriggerDecision {
+        if (!dc_cfg.enabled) return .not_applicable;
+        if (!std.mem.eql(u8, &item_code, &dc_cfg.trigger_item_code)) return .not_applicable;
+
+        if (difficulty != dc_cfg.required_difficulty) {
+            return .{ .wrong_difficulty = .{
+                .actual = difficulty,
+                .required = dc_cfg.required_difficulty,
+            } };
+        }
+
+        const res = self.getOrCreate(token);
+        if (res.state.dc_triggered) {
+            return .already_triggered;
+        }
+
+        if (!rng.rollChance(dc_cfg.trigger_chance, entropy, tick)) {
+            return .{ .roll_failed = .{ .chance = dc_cfg.trigger_chance } };
+        }
+
+        // Reserve room trigger before releasing lock for engine sell call
+        res.state.dc_triggered = true;
+        return .{ .ready = .{ .evicted = res.evicted } };
+    }
+
+    pub fn confirmTriggered(self: *DCRegistry, token: u32) void {
+        if (self.get(token)) |st| {
+            st.dc_triggered = true;
+            st.dc_pending = true;
         }
     }
-    // Second pass: find a free (unused) slot
-    for (&registry) |*e| {
-        if (!e.used) {
-            e.* = .{ .token = token, .used = true, .last_access = g_access_counter };
-            return e;
+
+    pub fn rollbackTrigger(self: *DCRegistry, token: u32) void {
+        if (self.get(token)) |st| {
+            st.dc_triggered = false;
+            st.dc_pending = false;
         }
     }
-    // Registry full: LRU eviction — find and recycle the least recently accessed slot
-    var oldest_idx: usize = 0;
-    var oldest_access: u32 = registry[0].last_access;
-    for (1..MAX_GAMES) |i| {
-        if (registry[i].last_access < oldest_access) {
-            oldest_access = registry[i].last_access;
-            oldest_idx = i;
-        }
-    }
-    exchange.logMsg("DC Registry full ({d}/{d})! LRU evicting slot {d} (token 0x{X:08}, access #{d}) for new token 0x{X:08}\n", .{
-        MAX_GAMES, MAX_GAMES, oldest_idx, registry[oldest_idx].token, oldest_access, token,
-    });
-    registry[oldest_idx] = .{ .token = token, .used = true, .last_access = g_access_counter };
-    return &registry[oldest_idx];
-}
 
-pub fn getState(token: u32) ?*GameDCState {
-    for (&registry) |*e| {
-        if (e.used and e.token == token) return e;
-    }
-    return null;
-}
-
-// ============================================================================
-// PRNG with SplitMix32 Avalanche Mixing
-// ============================================================================
-
-var prng_state: u32 = 0x9e3779b9;
-
-fn rollChance(pct: u32, entropy: u32) bool {
-    if (pct >= 100) return true;
-    if (pct == 0) return false;
-
-    prng_state ^= GetTickCount();
-    prng_state ^= entropy;
-    prng_state +%= 0x9e3779b9;
-
-    var mix: u32 = prng_state;
-    mix ^= mix >> 16;
-    mix *%= 0x85ebca6b;
-    mix ^= mix >> 13;
-    mix *%= 0xc2b2ae35;
-    mix ^= mix >> 16;
-
-    const roll = (mix % 100) + 1;
-    return roll <= pct;
-}
-
-// ============================================================================
-// Diablo Clone Sale Handler
-// ============================================================================
-
-/// Try to handle sale as a Diablo Clone key item (e.g. 33# Zod rune).
-/// Returns true if handled (item consumed, DC event pending).
-/// Returns false if not the key item or conditions unmet.
-pub fn tryHandleDiabloClone(
-    pGame: usize,
-    pPlayer: usize,
-    pItem: *d2.UnitAny,
-    item_code: [4]u8,
-    pPacket: usize,
-    nPacketLen: u32,
-) bool {
-    const dc_cfg = exchange.g_config.dc;
-    if (!dc_cfg.enabled) return false;
-
-    // Check if the sold item matches our configured trigger code (e.g. "r33 ")
-    if (!std.mem.eql(u8, &item_code, &dc_cfg.trigger_item_code)) {
-        return false;
+    /// Returns true if this room currently has a pending, unspawned Diablo Clone replacement.
+    pub fn isPendingSpawn(self: *DCRegistry, dc_cfg: cfg_mod.DCConfig, token: u32) bool {
+        if (!dc_cfg.enabled) return false;
+        const st = self.get(token) orelse return false;
+        return st.dc_pending and !st.dc_spawned and !st.dc_spawning;
     }
 
-    const pGameStrc: *const d2.D2GameStrc = @ptrFromInt(pGame);
-    const pkt_ptr: [*]const u8 = @ptrFromInt(pPacket);
-    const npc_id = std.mem.readInt(u32, pkt_ptr[1..5], .little);
-    const item_id = std.mem.readInt(u32, pkt_ptr[5..9], .little);
-
-
-    // Check difficulty requirement (default 2 = Hell)
-    if (pGameStrc.nDifficulty != dc_cfg.required_difficulty) {
-        exchange.logMsg("Game token 0x{X:08}: Trigger item '{s}' sold, but difficulty {d} != required {d}. Normal sale.\n", .{
-            pGameStrc.nToken,
-            &item_code,
-            pGameStrc.nDifficulty,
-            dc_cfg.required_difficulty,
-        });
-        return false;
-    }
-
-    // Check per-game limit: only 1 DC per room
-    const state = getOrCreateState(pGameStrc.nToken);
-    if (state.dc_triggered) {
-        exchange.logMsg("Game token 0x{X:08}: DC has already been triggered in this room! Normal sale.\n", .{
-            pGameStrc.nToken,
-        });
-        return false;
-    }
-
-    // Roll probability
-    const entropy = @as(u32, @truncate(pPlayer)) +% @as(u32, @truncate(npc_id)) +% item_id;
-    if (!rollChance(dc_cfg.trigger_chance, entropy)) {
-        exchange.logMsg("Game token 0x{X:08}: DC roll failed ({d}% chance). Normal sale.\n", .{
-            pGameStrc.nToken,
-            dc_cfg.trigger_chance,
-        });
-        return false;
-    }
-
-    // ========================================================================
-    // DC Triggered!
-    // 1) Mark item non-buyback: ITEMFLAG_CANNOT_STORE (0x100) | ITEMFLAG_ETHEREAL (0x400000)
-    // 2) Run original sell handler to credit gold and cleanly destroy the item
-    // 3) Mark room state as dc_pending
-    // 4) Safe room broadcast "Diablo Walks the Earth"
-    // 5) Safe green prompt to triggering player
-    // ========================================================================
-    if (pItem.pUnitData) |pData| {
-        const pItemData: *d2.ItemData = @ptrCast(@alignCast(pData));
-        pItemData.dwItemFlags |= 0x00400100;
-    }
-
-    const orig_res = exchange.callOrigHandler(pGame, pPlayer, pPacket, nPacketLen);
-    if (orig_res != 0) {
-        exchange.logMsg("Game token 0x{X:08}: Original sell handler rejected with code {d}\n", .{ pGameStrc.nToken, orig_res });
+    /// Atomically claim the pending spawn before releasing the state lock for SpawnMonster,
+    /// preventing concurrent SuperUnique spawns in the same room from spawning two Diablo Clones.
+    pub fn tryClaimSpawn(self: *DCRegistry, dc_cfg: cfg_mod.DCConfig, token: u32) bool {
+        if (!dc_cfg.enabled) return false;
+        const st = self.get(token) orelse return false;
+        if (!st.dc_pending or st.dc_spawned or st.dc_spawning) return false;
+        st.dc_spawning = true;
         return true;
     }
 
-    state.dc_pending = true;
-    state.dc_triggered = true;
-
-    exchange.logMsg("Game token 0x{X:08}: Key item '{s}' (ID {d}) successfully consumed by NPC {d}! DC EVENT TRIGGERED for this room!\n", .{
-        pGameStrc.nToken,
-        &item_code,
-        item_id,
-        npc_id,
-    });
-
-    // Broadcast gold message to all players safely in this game room
-    d2.broadcastGameMessage(pGame, "Diablo Walks the Earth", 0x04);
-
-    // Send green guidance message to the player who triggered it
-    d2.sendServerMessage(pPlayer, "[Diablo Clone] The earth shakes! Diablo Clone will replace the next SuperUnique monster you encounter.", 0x02);
-
-    return true;
-}
-
-// ============================================================================
-// SuperUnique Intercept & Diablo Clone Spawn
-// ============================================================================
-
-/// Called from Hook_D2Game_SpawnSuperUnique when any SuperUnique is about to spawn.
-/// If this game room has DC pending, we intercept the spawn, mark the SuperUnique
-/// bit in pGame+0x1D30 as spawned, spawn Diablo Clone (Monster ID 333) via SpawnMonster,
-/// and return the spawned UnitAny pointer directly to the engine!
-/// If DC is not pending, returns null to let normal SuperUnique spawning continue.
-pub fn onSuperUniqueSpawnCheck(
-    pGame: usize,
-    pRoom: usize,
-    x: i32,
-    y: i32,
-    superUniqueId: u32,
-) callconv(.c) ?*d2.UnitAny {
-    exchange.lock();
-    defer exchange.unlock();
-    defer exchange.flushLogBuffer();
-
-    if (!exchange.g_config.dc.enabled) return null;
-
-    const pGameStrc: *const d2.D2GameStrc = @ptrFromInt(pGame);
-    const state = getState(pGameStrc.nToken) orelse return null;
-
-    if (!state.dc_pending or state.dc_spawned) return null;
-
-    // SuperUnique intercepted for Diablo Clone replacement!
-    state.dc_pending = false;
-    state.dc_spawned = true;
-
-    exchange.logMsg("Game token 0x{X:08}: SuperUnique ID {d} at ({d}, {d}) intercepted! Spawning Diablo Clone (ID 333)...\n", .{
-        pGameStrc.nToken,
-        superUniqueId,
-        x,
-        y,
-    });
-
-    // Mark original SuperUnique as spawned in pGame+0x1D30 bitmask array
-    // (matches D2Game_SpawnSuperUnique @ 0x005A4A76)
-    const pGameBytes: [*]u8 = @ptrFromInt(pGame);
-    const byte_idx = superUniqueId >> 3;
-    const bit_mask = @as(u8, 1) << @as(u3, @truncate(superUniqueId & 7));
-    pGameBytes[0x1D30 + byte_idx] |= bit_mask;
-
-    // Spawn Diablo Clone (ID 333) via SpawnMonster at 0x005A4440
-    const minion_mods: [9]u8 = .{ 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-    const guid: u32 = 0x40000000 +% GetTickCount();
-
-    const pClone = d2.SpawnMonster.call(.{
-        @as(?*anyopaque, @ptrFromInt(pGame)),
-        @as(?*anyopaque, @ptrFromInt(pRoom)),
-        x,
-        y,
-        333, // Diablo Clone classId
-        guid,
-        0, // seed
-        0, // isChampion
-        0, // isSuperUnique
-        0, // superUniqueId
-        &minion_mods,
-    });
-
-    if (pClone) |u| {
-        exchange.logMsg("Game token 0x{X:08}: Diablo Clone successfully spawned at Unit 0x{X:08}!\n", .{
-            pGameStrc.nToken,
-            @intFromPtr(u),
-        });
-    } else {
-        exchange.logMsg("Game token 0x{X:08}: WARNING: SpawnMonster returned NULL for Diablo Clone!\n", .{
-            pGameStrc.nToken,
-        });
+    /// Release an in-flight spawn claim if SpawnMonster returned null, preserving pending DC.
+    pub fn releaseSpawnClaim(self: *DCRegistry, token: u32) void {
+        if (self.get(token)) |st| {
+            st.dc_spawning = false;
+        }
     }
 
-    // Broadcast gold announcement upon physical appearance
-    d2.broadcastGameMessage(pGame, "Diablo Walks the Earth", 0x04);
+    /// Commit spawn ONLY after SpawnMonster returns a valid Diablo Clone unit.
+    pub fn commitSpawned(self: *DCRegistry, token: u32) void {
+        if (self.get(token)) |st| {
+            st.dc_spawning = false;
+            st.dc_pending = false;
+            st.dc_spawned = true;
+        }
+    }
+};
 
-    return pClone;
+test "DCRegistry trigger lifecycle, rollback on reject, and single-room limit" {
+    var reg = DCRegistry{};
+    var rng = prng_mod.Prng{};
+    const dc_cfg = cfg_mod.DCConfig{}; // enabled=true, r33 , chance=100, diff=2
+
+    // Non-matching item -> not_applicable
+    try std.testing.expectEqual(
+        TriggerDecision.not_applicable,
+        reg.tryReserveTrigger(dc_cfg, "uar ".*, 2, 0x1001, 1, 10, &rng),
+    );
+
+    // Wrong difficulty -> wrong_difficulty
+    switch (reg.tryReserveTrigger(dc_cfg, "r33 ".*, 1, 0x1001, 1, 10, &rng)) {
+        .wrong_difficulty => |d| {
+            try std.testing.expectEqual(@as(u8, 1), d.actual);
+            try std.testing.expectEqual(@as(u8, 2), d.required);
+        },
+        else => return error.UnexpectedDecision,
+    }
+
+    // Reserve succeeds, then rollback allows triggering again
+    switch (reg.tryReserveTrigger(dc_cfg, "r33 ".*, 2, 0x1001, 1, 10, &rng)) {
+        .ready => {},
+        else => return error.UnexpectedDecision,
+    }
+    reg.rollbackTrigger(0x1001);
+    try std.testing.expect(!reg.isPendingSpawn(dc_cfg, 0x1001));
+
+    // Re-trigger and confirm
+    switch (reg.tryReserveTrigger(dc_cfg, "r33 ".*, 2, 0x1001, 2, 20, &rng)) {
+        .ready => {},
+        else => return error.UnexpectedDecision,
+    }
+    reg.confirmTriggered(0x1001);
+    try std.testing.expect(reg.isPendingSpawn(dc_cfg, 0x1001));
+
+    // Second trigger in same room rejected
+    try std.testing.expectEqual(
+        TriggerDecision.already_triggered,
+        reg.tryReserveTrigger(dc_cfg, "r33 ".*, 2, 0x1001, 3, 30, &rng),
+    );
+
+    // Spawn claim prevents concurrent double-DC; release restores pending on failure
+    try std.testing.expect(reg.tryClaimSpawn(dc_cfg, 0x1001));
+    try std.testing.expect(!reg.tryClaimSpawn(dc_cfg, 0x1001));
+    reg.releaseSpawnClaim(0x1001);
+    try std.testing.expect(reg.tryClaimSpawn(dc_cfg, 0x1001));
+
+    // Commit spawn transitions pending -> false
+    reg.commitSpawned(0x1001);
+    try std.testing.expect(!reg.isPendingSpawn(dc_cfg, 0x1001));
+    try std.testing.expect(!reg.tryClaimSpawn(dc_cfg, 0x1001));
+}
+
+test "DCRegistry LRU eviction preserves room refreshed via get()" {
+    var reg = DCRegistry{};
+
+    // Fill all 64 slots: tokens 1..64
+    for (1..MAX_GAMES + 1) |i| {
+        const res = reg.getOrCreate(@intCast(i));
+        try std.testing.expect(res.evicted == null);
+    }
+
+    // Touch token 1 via get() so token 2 becomes the least recently accessed
+    try std.testing.expect(reg.get(1) != null);
+
+    // Inserting token 65 should evict token 2 (slot 1), NOT token 1 (slot 0)
+    const ev = reg.getOrCreate(65);
+    try std.testing.expect(ev.evicted != null);
+    try std.testing.expectEqual(@as(u32, 2), ev.evicted.?.old_token);
+    try std.testing.expect(reg.get(1) != null);
+    try std.testing.expect(reg.get(2) == null);
+    try std.testing.expect(reg.get(65) != null);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const win = std.os.windows;
 
 pub const DWORD = u32;
@@ -6,13 +7,17 @@ pub const WORD = u16;
 pub const BYTE = u8;
 pub const BOOL = i32;
 
+// ============================================================================
+// 1.14d Game.exe Core Data Structures & Offsets
+// ============================================================================
+
 pub const UnitAny = extern struct {
     dwType: DWORD, // 0x00 (0=player, 1=monster/npc, 4=item)
     dwTxtFileNo: DWORD, // 0x04 (class ID)
     _08: DWORD, // 0x08
     dwUnitId: DWORD, // 0x0C (GUID)
     dwMode: DWORD, // 0x10
-    pUnitData: ?*anyopaque, // 0x14 (if type==4 -> ItemData, if type==0 -> PlayerData)
+    pUnitData: ?*anyopaque, // 0x14 (type==4 -> ItemData, type==0 -> PlayerData)
     dwAct: DWORD, // 0x18
     pAct: ?*anyopaque, // 0x1C
     dwSeed: [2]DWORD, // 0x20
@@ -24,19 +29,9 @@ pub const UnitAny = extern struct {
     pInventory: ?*Inventory, // 0x60
     _64: [6]DWORD, // 0x64
     pTimerArgs: ?*anyopaque, // 0x7C
-    _80: [0x64]u8, // 0x80 .. 0xE4 (100 bytes)
+    _80: [0x64]u8, // 0x80 .. 0xE3 (100 bytes)
     pListNext: ?*UnitAny, // 0xE4 (hash table next unit in bucket)
 };
-
-comptime {
-    std.debug.assert(@offsetOf(UnitAny, "dwType") == 0x00);
-    std.debug.assert(@offsetOf(UnitAny, "dwTxtFileNo") == 0x04);
-    std.debug.assert(@offsetOf(UnitAny, "dwUnitId") == 0x0C);
-    std.debug.assert(@offsetOf(UnitAny, "dwMode") == 0x10);
-    std.debug.assert(@offsetOf(UnitAny, "pUnitData") == 0x14);
-    std.debug.assert(@offsetOf(UnitAny, "pInventory") == 0x60);
-    std.debug.assert(@offsetOf(UnitAny, "pListNext") == 0xE4);
-}
 
 pub const Inventory = extern struct {
     dwSignature: DWORD, // 0x00
@@ -63,12 +58,11 @@ pub const ItemData = extern struct {
     pNextItem: ?*UnitAny, // 0x64
 };
 
-comptime {
-    std.debug.assert(@offsetOf(ItemData, "dwQuality") == 0x00);
-    std.debug.assert(@offsetOf(ItemData, "dwItemFlags") == 0x18);
-    std.debug.assert(@offsetOf(ItemData, "pOwnerInventory") == 0x5C);
-    std.debug.assert(@offsetOf(ItemData, "pNextItem") == 0x64);
-}
+pub const PlayerData = extern struct {
+    szName: [16]u8, // 0x00 (Character name, null-terminated)
+    _10: [0x8C]u8, // 0x10 .. 0x9B
+    pClient: usize, // 0x9C (D2ClientStrc* handle; +0x1D is szAccountName)
+};
 
 pub const D2GameStrc = extern struct {
     nToken: u32, // 0x00
@@ -80,8 +74,55 @@ pub const D2GameStrc = extern struct {
 };
 
 comptime {
-    std.debug.assert(@offsetOf(D2GameStrc, "nDifficulty") == 0x6D);
+    if (builtin.cpu.arch == .x86) {
+        std.debug.assert(@offsetOf(UnitAny, "dwType") == 0x00);
+        std.debug.assert(@offsetOf(UnitAny, "dwTxtFileNo") == 0x04);
+        std.debug.assert(@offsetOf(UnitAny, "dwUnitId") == 0x0C);
+        std.debug.assert(@offsetOf(UnitAny, "dwMode") == 0x10);
+        std.debug.assert(@offsetOf(UnitAny, "pUnitData") == 0x14);
+        std.debug.assert(@offsetOf(UnitAny, "pInventory") == 0x60);
+        std.debug.assert(@offsetOf(UnitAny, "pListNext") == 0xE4);
+
+        std.debug.assert(@offsetOf(ItemData, "dwQuality") == 0x00);
+        std.debug.assert(@offsetOf(ItemData, "dwItemFlags") == 0x18);
+        std.debug.assert(@offsetOf(ItemData, "pOwnerInventory") == 0x5C);
+        std.debug.assert(@offsetOf(ItemData, "pNextItem") == 0x64);
+
+        std.debug.assert(@offsetOf(PlayerData, "szName") == 0x00);
+        std.debug.assert(@offsetOf(PlayerData, "pClient") == 0x9C);
+
+        std.debug.assert(@offsetOf(D2GameStrc, "nToken") == 0x00);
+        std.debug.assert(@offsetOf(D2GameStrc, "nDifficulty") == 0x6D);
+    }
 }
+
+// Structure member offsets beyond mapped prefix structs
+pub const OFFSET_GAME_PLAYER_HASH: usize = 0x1120; // 128 unit buckets in D2GameStrc
+pub const OFFSET_GAME_SUPER_UNIQUE_BITS: usize = 0x1D30; // SuperUnique spawned bitmask in D2GameStrc
+pub const OFFSET_ITEM_TXT_CODE: usize = 0x80; // 4-byte item code in ItemsTxt record
+pub const OFFSET_CLIENT_ACCOUNT_NAME: usize = 0x1D; // szAccountName in D2ClientStrc
+
+// Game constants
+pub const ITEMFLAG_NON_BUYBACK: u32 = 0x00400100; // ITEMFLAG_ETHEREAL (0x400000) | ITEMFLAG_CANNOT_STORE (0x100)
+pub const NPC_CLASS_AKARA: u32 = 148;
+pub const MONSTER_CLASS_DIABLO_CLONE: u32 = 333;
+pub const MAX_SUPER_UNIQUE_ID: u32 = 128; // Vanilla 1.14d SuperUniques.txt has 66 entries (0..65)
+
+// Packet 0x26 chat colors
+pub const COLOR_RED: u8 = 0x01;
+pub const COLOR_GREEN: u8 = 0x02;
+pub const COLOR_GOLD: u8 = 0x04;
+
+// Memory addresses in 1.14d Game.exe (fixed ImageBase 0x00400000, no ASLR)
+pub const ADDR_CMDLINE_ASSERT: usize = 0x00405755;
+pub const ADDR_PACKET_TABLE_0x33: usize = 0x006E0EB0;
+pub const ADDR_ORIG_SCMD_0x33: usize = 0x0054BB20;
+pub const ADDR_SERVER_SPAWN_MONSTER: usize = 0x005A4440;
+pub const ADDR_SPAWN_SUPER_UNIQUE: usize = 0x005A49B0;
+pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280;
+pub const ADDR_SUNIT_GET_SERVER_UNIT: usize = 0x00552F60;
+pub const ADDR_GET_ITEM_TEXT: usize = 0x006335F0;
+pub const ADDR_GENERATE_NPC_ITEM: usize = 0x00576330;
 
 extern "kernel32" fn VirtualProtect(
     lpAddress: ?*anyopaque,
@@ -90,22 +131,109 @@ extern "kernel32" fn VirtualProtect(
     lpflOldProtect: *u32,
 ) callconv(.winapi) win.BOOL;
 
+extern "kernel32" fn MultiByteToWideChar(
+    CodePage: u32,
+    dwFlags: u32,
+    lpMultiByteStr: [*]const u8,
+    cbMultiByte: i32,
+    lpWideCharStr: [*]u16,
+    cchWideChar: i32,
+) callconv(.winapi) i32;
+
+extern "kernel32" fn WideCharToMultiByte(
+    CodePage: u32,
+    dwFlags: u32,
+    lpWideCharStr: [*]const u16,
+    cchWideChar: i32,
+    lpMultiByteStr: [*]u8,
+    cbMultiByte: i32,
+    lpDefaultChar: ?[*]const u8,
+    lpUsedDefaultChar: ?*win.BOOL,
+) callconv(.winapi) i32;
+
 pub const PAGE_EXECUTE_READWRITE: u32 = 0x40;
 
-/// Memory addresses in 1.14d Game.exe
-pub const ADDR_PACKET_TABLE_0x33: usize = 0x006E0EB0;
-pub const ADDR_ORIG_SCMD_0x33: usize = 0x0054BB20;
-pub const ADDR_SERVER_SPAWN_MONSTER: usize = 0x005A4440;
-pub const ADDR_SPAWN_SUPER_UNIQUE: usize = 0x005A49B0;
-pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280;
-pub const ADDR_SUNIT_GET_SERVER_UNIT: usize = 0x00552F60;
-pub const ADDR_ITEMS_REMOVE_AND_FREE: usize = 0x00557FD0;
-pub const ADDR_GET_ITEM_CLASSID_BY_CODE: usize = 0x00633680;
-pub const ADDR_GET_ITEM_TEXT: usize = 0x006335F0;
-pub const ADDR_GENERATE_NPC_ITEM: usize = 0x00576330;
+// ============================================================================
+// Pure Internal Seams (Host-Testable)
+// ============================================================================
+
+/// Pure Packet 0x26 wire encoder (internal seam for byte-level protocol regression testing).
+/// Layout: [0]=0x26, [1]=0x04, [2..3]=0x00, [4..7]=0, [8]=color, [9..10]=0, [11..]=payload + '\0'.
+/// Total length strictly equals 12 + min(payload.len, 200) per 1.14d client parser 0x0052B98E.
+pub fn encodePacket0x26(buf: *[256]u8, payload: []const u8, color: u8) []const u8 {
+    @memset(buf, 0);
+    buf[0] = 0x26;
+    buf[1] = 0x04; // Chat type 4: System Announcement
+    buf[2] = 0x00; // Must stay 0x00 per Packet 0x26 spec
+    buf[3] = 0x00;
+    buf[8] = color;
+    buf[9] = 0x00;
+    buf[10] = 0x00; // Empty sender string terminator
+
+    const max_len = @min(payload.len, 200);
+    @memcpy(buf[11 .. 11 + max_len], payload[0..max_len]);
+    buf[11 + max_len] = 0x00;
+
+    return buf[0 .. 12 + max_len];
+}
+
+pub const PlayerIdentity = struct {
+    account: []const u8 = "?",
+    character: []const u8 = "?",
+};
+
+/// Extract null-terminated printable ASCII name into dst; returns "?" if empty or invalid.
+pub fn sanitizeName(raw: []const u8, dst: []u8) []const u8 {
+    var out_len: usize = 0;
+    for (raw) |b| {
+        if (b == 0) break;
+        if (b < 0x20 or b >= 0x7F) break;
+        if (out_len < dst.len) {
+            dst[out_len] = b;
+            out_len += 1;
+        } else {
+            break;
+        }
+    }
+    return if (out_len > 0) dst[0..out_len] else "?";
+}
 
 // ============================================================================
-// Fastcall Calling Convention Helper for x86
+// UTF-8 -> GBK (CP936) Encoding for D2 1.14d Chat Engine
+// ============================================================================
+
+/// Convert UTF-8 string to GBK (CP936) bytes required by D2's in-game chat renderer.
+/// Pure ASCII passes through untouched without Win32 calls.
+pub fn ensureGbkEncoding(src: []const u8, dst: []u8) usize {
+    var has_high_bytes = false;
+    for (src) |b| {
+        if (b >= 0x80) {
+            has_high_bytes = true;
+            break;
+        }
+    }
+    if (!has_high_bytes) {
+        const n = @min(src.len, dst.len);
+        @memcpy(dst[0..n], src[0..n]);
+        return n;
+    }
+
+    var wbuf: [256]u16 = undefined;
+    const wlen = MultiByteToWideChar(65001, 0x08, src.ptr, @intCast(src.len), &wbuf, 256);
+    if (wlen > 0) {
+        const gbk_len = WideCharToMultiByte(936, 0, &wbuf, wlen, dst.ptr, @intCast(dst.len), null, null);
+        if (gbk_len > 0) {
+            return @intCast(gbk_len);
+        }
+    }
+
+    const n = @min(src.len, dst.len);
+    @memcpy(dst[0..n], src[0..n]);
+    return n;
+}
+
+// ============================================================================
+// Unified x86 Fastcall Invoker (Static + Dynamic Targets)
 // ============================================================================
 
 fn argToU32(comptime T: type, val: T) u32 {
@@ -118,7 +246,14 @@ fn argToU32(comptime T: type, val: T) u32 {
         },
         .@"enum" => @intFromEnum(val),
         .bool => if (val) @as(u32, 1) else 0,
-        .int => @as(u32, @bitCast(@as(i32, @intCast(val)))),
+        .int => |info| blk: {
+            if (info.signedness == .signed) {
+                const s32: i32 = @truncate(val);
+                break :blk @as(u32, @bitCast(s32));
+            } else {
+                break :blk @as(u32, @truncate(val));
+            }
+        },
         else => @compileError("unsupported arg type for fastcall: " ++ @typeName(T)),
     };
 }
@@ -144,85 +279,93 @@ fn ArgsArray(comptime FnType: type) type {
     return [if (n > 0) n else 1]u32;
 }
 
-pub fn fastcall(comptime addr: u32, comptime FnType: type) type {
+/// Invoke an x86 __fastcall function at a runtime-supplied address.
+pub inline fn fastcallDynamic(
+    comptime FnType: type,
+    func_addr: u32,
+    args: std.meta.ArgsTuple(FnType),
+) (@typeInfo(FnType).@"fn".return_type orelse void) {
     const info = @typeInfo(FnType).@"fn";
     const params = info.params;
     const n = params.len;
     const RetType = info.return_type orelse void;
     const has_ret = RetType != void;
-    const Tuple = std.meta.ArgsTuple(FnType);
 
+    var buf: ArgsArray(FnType) = undefined;
+    inline for (0..n) |i| {
+        buf[i] = argToU32(params[i].type.?, args[i]);
+    }
+
+    const asm_str = comptime buildFastcallAsm(n);
+
+    if (comptime has_ret) {
+        const raw = asm volatile (asm_str
+            : [ret] "={eax}" (-> u32),
+            : [buf] "r" (&buf),
+              [func] "r" (func_addr),
+            : .{ .ecx = true, .edx = true, .memory = true }
+        );
+        return switch (@typeInfo(RetType)) {
+            .pointer => @ptrFromInt(raw),
+            .optional => |opt| switch (@typeInfo(opt.child)) {
+                .pointer => if (raw == 0) null else @ptrFromInt(raw),
+                else => @bitCast(raw),
+            },
+            .int => @bitCast(raw),
+            .bool => raw != 0,
+            else => @compileError("unsupported return type for fastcall: " ++ @typeName(RetType)),
+        };
+    } else {
+        asm volatile (asm_str
+            :
+            : [buf] "r" (&buf),
+              [func] "r" (func_addr),
+            : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
+        );
+    }
+}
+
+pub fn fastcall(comptime addr: u32, comptime FnType: type) type {
+    const RetType = @typeInfo(FnType).@"fn".return_type orelse void;
+    const Tuple = std.meta.ArgsTuple(FnType);
     return struct {
         pub inline fn call(args: Tuple) RetType {
-            var buf: ArgsArray(FnType) = undefined;
-            inline for (0..n) |i| {
-                buf[i] = argToU32(params[i].type.?, args[i]);
-            }
-
-            const asm_str = comptime buildFastcallAsm(n);
-
-            if (comptime has_ret) {
-                const raw = asm volatile (asm_str
-                    : [ret] "={eax}" (-> u32),
-                    : [buf] "r" (&buf),
-                      [func] "r" (addr),
-                    : .{ .ecx = true, .edx = true, .memory = true }
-                );
-                return switch (@typeInfo(RetType)) {
-                    .pointer => @ptrFromInt(raw),
-                    .optional => |opt| switch (@typeInfo(opt.child)) {
-                        .pointer => if (raw == 0) null else @ptrFromInt(raw),
-                        else => @bitCast(raw),
-                    },
-                    .int => @bitCast(raw),
-                    .bool => raw != 0,
-                    else => @compileError("unsupported return type for fastcall: " ++ @typeName(RetType)),
-                };
-            } else {
-                asm volatile (asm_str
-                    :
-                    : [buf] "r" (&buf),
-                      [func] "r" (addr),
-                    : .{ .ecx = true, .edx = true, .memory = true }
-                );
-            }
+            return fastcallDynamic(FnType, addr, args);
         }
     };
 }
 
-/// SERVER_SpawnMonster @ 0x005A4440
-pub const SpawnMonster = fastcall(0x005A4440, fn (?*anyopaque, ?*anyopaque, i32, i32, u32, u32, u32, i32, i32, u32, [*]const u8) ?*UnitAny);
+const SpawnMonsterFn = fastcall(
+    ADDR_SERVER_SPAWN_MONSTER,
+    fn (?*anyopaque, ?*anyopaque, i32, i32, u32, u32, u32, i32, i32, u32, [*]const u8) ?*UnitAny,
+);
+const GetServerUnitFn = fastcall(
+    ADDR_SUNIT_GET_SERVER_UNIT,
+    fn (?*anyopaque, u32, u32) ?*UnitAny,
+);
+const GenerateNpcItemFn = fastcall(
+    ADDR_GENERATE_NPC_ITEM,
+    fn (*UnitAny, u32, ?*anyopaque, u32, u32, u32, u32) ?*UnitAny,
+);
+const NextSellHandlerFn = fn (usize, usize, usize, u32) i32;
 
-/// Next handler in Packet 0x33 sell dispatch chain (default to original 0x0054BB20)
+// ============================================================================
+// Hook Installation, Chaining & Clean Unhook
+// ============================================================================
+
+/// Next handler in Packet 0x33 sell dispatch chain (default to original 0x0054BB20).
 pub export var g_next_sell_handler: usize = ADDR_ORIG_SCMD_0x33;
 
-/// Hook installation helper: patches the pointer at `0x006E0EB0`
-pub fn hookPacket0x33(new_handler: *const anyopaque) bool {
-    var old_protect: u32 = 0;
-    const target: *usize = @ptrFromInt(ADDR_PACKET_TABLE_0x33);
+var g_sell_hook_installed: bool = false;
+var g_sell_hook_addr: usize = 0;
 
-    if (VirtualProtect(target, @sizeOf(usize), PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
-        return false;
-    }
+var g_su_hook_installed: bool = false;
+var g_su_orig_bytes: [9]u8 = [_]u8{0} ** 9;
 
-    const prev = target.*;
-    if (prev != 0 and prev != @intFromPtr(new_handler)) {
-        g_next_sell_handler = prev;
-    }
-    target.* = @intFromPtr(new_handler);
-
-    var dummy: u32 = 0;
-    _ = VirtualProtect(target, @sizeOf(usize), old_protect, &dummy);
-    return true;
-}
-
-/// Bypass Blizzard's 256-byte command line assertion at 0x00405755:
-/// In retail Game.exe, 0x00405755 is `jl 0x405776` (7c 1f) checking `strlen(cmdline) < 256`.
-/// When multiple mod DLLs are passed via `--loaddll`, the total command line exceeds 256 bytes,
-/// causing a fatal halt. Patching `7c 1f` to `eb 1f` (jmp 0x405776) safely bypasses this assert.
+/// Patch Blizzard's 256-byte command line assertion at 0x00405755 (`jl` -> `jmp`).
 pub fn patchCommandLineAssert() bool {
     var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(0x00405755);
+    const target: [*]u8 = @ptrFromInt(ADDR_CMDLINE_ASSERT);
 
     if (VirtualProtect(target, 2, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
         return false;
@@ -236,14 +379,57 @@ pub fn patchCommandLineAssert() bool {
     return true;
 }
 
-/// Hook installation for D2Game_SpawnSuperUnique at 0x005A49B0:
-/// Replaces first 9 bytes with `jmp rel32` + 4 NOPs
+/// Install chained hook at Packet 0x33 dispatch table entry `0x006E0EB0`.
+pub fn hookPacket0x33(new_handler: *const anyopaque) bool {
+    var old_protect: u32 = 0;
+    const target: *usize = @ptrFromInt(ADDR_PACKET_TABLE_0x33);
+
+    if (VirtualProtect(target, @sizeOf(usize), PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
+        return false;
+    }
+
+    const prev = target.*;
+    const handler_addr = @intFromPtr(new_handler);
+    if (prev != 0 and prev != handler_addr) {
+        g_next_sell_handler = prev;
+    }
+    target.* = handler_addr;
+    g_sell_hook_addr = handler_addr;
+    g_sell_hook_installed = true;
+
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, @sizeOf(usize), old_protect, &dummy);
+    return true;
+}
+
+/// Restore previous Packet 0x33 handler on DLL_PROCESS_DETACH (only if we are still at head of chain).
+pub fn unhookPacket0x33() void {
+    if (!g_sell_hook_installed) return;
+    var old_protect: u32 = 0;
+    const target: *usize = @ptrFromInt(ADDR_PACKET_TABLE_0x33);
+
+    if (VirtualProtect(target, @sizeOf(usize), PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
+        return;
+    }
+    if (target.* == g_sell_hook_addr) {
+        target.* = g_next_sell_handler;
+    }
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, @sizeOf(usize), old_protect, &dummy);
+    g_sell_hook_installed = false;
+}
+
+/// Install inline jump hook at D2Game_SpawnSuperUnique (`0x005A49B0`), saving original 9 bytes.
 pub fn hookSpawnSuperUnique(new_handler: *const anyopaque) bool {
     var old_protect: u32 = 0;
     const target: [*]u8 = @ptrFromInt(ADDR_SPAWN_SUPER_UNIQUE);
 
     if (VirtualProtect(target, 9, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
         return false;
+    }
+
+    if (!g_su_hook_installed) {
+        @memcpy(&g_su_orig_bytes, target[0..9]);
     }
 
     const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(new_handler))) - @as(isize, @bitCast(ADDR_SPAWN_SUPER_UNIQUE)) - 5));
@@ -254,47 +440,141 @@ pub fn hookSpawnSuperUnique(new_handler: *const anyopaque) bool {
     target[2] = rb[1];
     target[3] = rb[2];
     target[4] = rb[3];
-    target[5] = 0x90; // NOP
-    target[6] = 0x90; // NOP
-    target[7] = 0x90; // NOP
-    target[8] = 0x90; // NOP
+    target[5] = 0x90;
+    target[6] = 0x90;
+    target[7] = 0x90;
+    target[8] = 0x90;
+    g_su_hook_installed = true;
 
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 9, old_protect, &dummy);
     return true;
 }
 
-/// Send in-game server announcement message via Packet 0x26
-/// Color codes: 0x00=White, 0x01=Red, 0x02=Green, 0x03=Blue, 0x04=Gold, 0x08=Orange, 0x09=Yellow
+/// Restore saved 9 prologue bytes of D2Game_SpawnSuperUnique on DLL_PROCESS_DETACH.
+pub fn unhookSpawnSuperUnique() void {
+    if (!g_su_hook_installed) return;
+    var old_protect: u32 = 0;
+    const target: [*]u8 = @ptrFromInt(ADDR_SPAWN_SUPER_UNIQUE);
+
+    if (VirtualProtect(target, 9, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
+        return;
+    }
+    @memcpy(target[0..9], &g_su_orig_bytes);
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, 9, old_protect, &dummy);
+    g_su_hook_installed = false;
+}
+
+// ============================================================================
+// Engine Operations (Sole Owner of 1.14d Memory Reads/Writes & Calls)
+// ============================================================================
+
+/// Call the next handler in the Packet 0x33 sell dispatch chain.
+/// Return value: 0 = success (item sold, gold credited), non-zero = rejected.
+pub fn callNextSellHandler(pGame: usize, pPlayer: usize, pPacket: usize, nPacketLen: u32) i32 {
+    return fastcallDynamic(
+        NextSellHandlerFn,
+        @intCast(g_next_sell_handler),
+        .{ pGame, pPlayer, pPacket, nPacketLen },
+    );
+}
+
+/// SUNIT_GetServerUnit: look up server unit by type (0=player, 1=npc/monster, 4=item) and GUID.
+pub fn getServerUnit(pGame: ?*anyopaque, unit_type: u32, unit_id: u32) ?*UnitAny {
+    return GetServerUnitFn.call(.{ pGame, unit_type, unit_id });
+}
+
+/// Look up the 4-byte item code (e.g. "uar ", "r33 ") for an item class ID from ItemsTxt.
+pub fn getItemCode(txt_file_no: u32) ?[4]u8 {
+    const GetItemTxtFn = *const fn (u32) callconv(.winapi) ?*anyopaque;
+    const getTxt: GetItemTxtFn = @ptrFromInt(ADDR_GET_ITEM_TEXT);
+    const raw_txt = getTxt(txt_file_no) orelse return null;
+    const txt_bytes: [*]const u8 = @ptrCast(raw_txt);
+    var code: [4]u8 = undefined;
+    @memcpy(&code, txt_bytes[OFFSET_ITEM_TXT_CODE .. OFFSET_ITEM_TXT_CODE + 4]);
+    return code;
+}
+
+/// Generate an item into an NPC's shop inventory (ilvl 90 supports all runes 1#~33#).
+pub fn generateNpcItem(pNpc: *UnitAny, pGame: ?*anyopaque, item_code: u32, item_level: u32) ?*UnitAny {
+    return GenerateNpcItemFn.call(.{
+        pNpc,
+        item_code,
+        pGame,
+        1, // is_vendor = 1
+        item_level,
+        0, // difficulty
+        0, // page
+    });
+}
+
+/// Mark a SuperUnique ID as spawned in D2GameStrc+0x1D30 bitmask with bounds checking.
+pub fn markSuperUniqueSpawned(pGame: usize, super_unique_id: u32) bool {
+    if (pGame <= 0x10000 or super_unique_id >= MAX_SUPER_UNIQUE_ID) return false;
+    const pGameBytes: [*]u8 = @ptrFromInt(pGame);
+    const byte_idx = super_unique_id >> 3;
+    const bit_mask = @as(u8, 1) << @as(u3, @truncate(super_unique_id & 7));
+    pGameBytes[OFFSET_GAME_SUPER_UNIQUE_BITS + byte_idx] |= bit_mask;
+    return true;
+}
+
+/// Spawn Diablo Clone (Monster ID 333) at (x, y) in pRoom.
+pub fn spawnDiabloClone(pGame: usize, pRoom: usize, x: i32, y: i32) ?*UnitAny {
+    if (pGame <= 0x10000 or pRoom <= 0x10000) return null;
+    const minion_mods: [9]u8 = .{ 1, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const guid: u32 = 0xFFFFFFFF; // Allocate sequential unit GUID
+    return SpawnMonsterFn.call(.{
+        @as(?*anyopaque, @ptrFromInt(pGame)),
+        @as(?*anyopaque, @ptrFromInt(pRoom)),
+        x,
+        y,
+        MONSTER_CLASS_DIABLO_CLONE,
+        guid,
+        0, // seed
+        0, // isChampion
+        0, // isSuperUnique
+        0, // superUniqueId
+        &minion_mods,
+    });
+}
+
+/// Read player's account name (D2ClientStrc+0x1D) and character name (PlayerData+0x00) safely.
+pub fn getPlayerIdentity(pPlayer: usize, acc_buf: *[32]u8, char_buf: *[16]u8) PlayerIdentity {
+    if (pPlayer <= 0x10000) return .{};
+    const pPlayerUnit: *const UnitAny = @ptrFromInt(pPlayer);
+    const pDataRaw = pPlayerUnit.pUnitData orelse return .{};
+    if (@intFromPtr(pDataRaw) <= 0x10000) return .{};
+
+    const pPlrData: *const PlayerData = @ptrCast(@alignCast(pDataRaw));
+    const char_name = sanitizeName(&pPlrData.szName, char_buf);
+
+    var acc_name: []const u8 = "?";
+    const pClient = pPlrData.pClient;
+    if (pClient > 0x10000) {
+        const pAccBytes: [*]const u8 = @ptrFromInt(pClient + OFFSET_CLIENT_ACCOUNT_NAME);
+        acc_name = sanitizeName(pAccBytes[0..32], acc_buf);
+    }
+
+    return .{ .account = acc_name, .character = char_name };
+}
+
+/// Send in-game server announcement via Packet 0x26 (UTF-8 automatically converted to GBK CP936).
 pub fn sendPacketToClient(pClient: usize, msg: []const u8, color: u8) void {
-    if (pClient <= 0x10000) return; // Strict safety check: must be a valid user-space pointer
+    if (pClient <= 0x10000) return;
 
-    var buf: [256]u8 = undefined;
-    @memset(buf[0..256], 0);
+    var gbk_buf: [256]u8 = undefined;
+    const gbk_len = ensureGbkEncoding(msg, &gbk_buf);
 
-    buf[0] = 0x26; // Packet 0x26
-    buf[1] = 0x04; // Chat type 4: System Announcement (chat window)
-    buf[2] = 0x00; // Fixed: offset 2 must be 0x00 per Packet 0x26 spec (color is at offset 8)
-    buf[3] = 0x00;
-    // bytes 4..7: unit_id = 0
-    buf[8] = color;
-    buf[9] = 0x00;
-    buf[10] = 0x00; // Empty sender name ("\0")
-
-    const max_len = @min(msg.len, 200);
-    @memcpy(buf[11 .. 11 + max_len], msg[0..max_len]);
-    buf[11 + max_len] = 0x00; // Null-terminator for message
-
-    const total_len: u32 = @intCast(12 + max_len);
+    var pkt_buf: [256]u8 = undefined;
+    const frame = encodePacket0x26(&pkt_buf, gbk_buf[0..gbk_len], color);
 
     var args = [3]u32{
-        total_len,
-        @intFromPtr(&buf),
+        @intCast(frame.len),
+        @intFromPtr(frame.ptr),
         ADDR_SEND_PACKET_HELPER,
     };
-    // Use pushal/popal to save and restore ALL general-purpose registers around the call.
-    // This protects against 0x0053B280's non-standard calling convention potentially
-    // clobbering callee-saved registers (ebx, esi, ebp), without exhausting x86 register pool.
+    // Full pushal/popal protection around non-standard EDI-based 0x0053B280 calling convention
     asm volatile (
         \\pushal
         \\pushl (%[args])
@@ -309,43 +589,46 @@ pub fn sendPacketToClient(pClient: usize, msg: []const u8, color: u8) void {
     );
 }
 
-/// Send in-game server announcement message to an individual player
+/// Send in-game server announcement message to an individual player (with safe pointer checks).
 pub fn sendServerMessage(pPlayer: usize, msg: []const u8, color: u8) void {
+    if (pPlayer <= 0x10000) return;
     const pPlayerUnit: *const UnitAny = @ptrFromInt(pPlayer);
-    const pUnitData = pPlayerUnit.pUnitData orelse return;
-    const pClient: usize = @as(*align(1) const usize, @ptrFromInt(@intFromPtr(pUnitData) + 0x9C)).*;
-    sendPacketToClient(pClient, msg, color);
+    const pDataRaw = pPlayerUnit.pUnitData orelse return;
+    if (@intFromPtr(pDataRaw) <= 0x10000) return;
+    const pPlrData: *const PlayerData = @ptrCast(@alignCast(pDataRaw));
+    sendPacketToClient(pPlrData.pClient, msg, color);
 }
 
-/// Broadcast in-game server announcement message to all players in the game room safely.
-/// Players are indexed in D2GameStrc unit hash table: offset 0x1120, 128 buckets.
+/// Broadcast in-game server announcement to all unique clients in the game room safely.
 pub fn broadcastGameMessage(pGame: usize, msg: []const u8, color: u8) void {
-    if (pGame == 0) return;
+    if (pGame <= 0x10000) return;
 
     var sent_clients: [16]usize = [_]usize{0} ** 16;
     var client_count: usize = 0;
 
     var bucket: usize = 0;
     while (bucket < 128) : (bucket += 1) {
-        const bucket_addr = pGame + 0x1120 + bucket * @sizeOf(usize);
+        const bucket_addr = pGame + OFFSET_GAME_PLAYER_HASH + bucket * @sizeOf(usize);
         var pUnit: ?*UnitAny = @as(*const ?*UnitAny, @ptrFromInt(bucket_addr)).*;
         while (pUnit) |unit| {
-            if (unit.dwType == 0) { // Player
-                if (unit.pUnitData) |pData| {
-                    const pClient: usize = @as(*align(1) const usize, @ptrFromInt(@intFromPtr(pData) + 0x9C)).*;
-                    if (pClient > 0x10000) {
-                        // Avoid duplicate sends to the same client
-                        var already_sent = false;
-                        for (sent_clients[0..client_count]) |c| {
-                            if (c == pClient) {
-                                already_sent = true;
-                                break;
+            if (unit.dwType == 0) {
+                if (unit.pUnitData) |pDataRaw| {
+                    if (@intFromPtr(pDataRaw) > 0x10000) {
+                        const pPlrData: *const PlayerData = @ptrCast(@alignCast(pDataRaw));
+                        const pClient = pPlrData.pClient;
+                        if (pClient > 0x10000) {
+                            var already_sent = false;
+                            for (sent_clients[0..client_count]) |c| {
+                                if (c == pClient) {
+                                    already_sent = true;
+                                    break;
+                                }
                             }
-                        }
-                        if (!already_sent and client_count < 16) {
-                            sent_clients[client_count] = pClient;
-                            client_count += 1;
-                            sendPacketToClient(pClient, msg, color);
+                            if (!already_sent and client_count < 16) {
+                                sent_clients[client_count] = pClient;
+                                client_count += 1;
+                                sendPacketToClient(pClient, msg, color);
+                            }
                         }
                     }
                 }
@@ -355,69 +638,35 @@ pub fn broadcastGameMessage(pGame: usize, msg: []const u8, color: u8) void {
     }
 }
 
-/// SUNIT_GetServerUnit: (pGame [ECX], eUnitType [EDX], dwUnitId [stack])
-pub fn getServerUnit(pGame: ?*anyopaque, unit_type: u32, unit_id: u32) ?*UnitAny {
-    var buf = [2]u32{ unit_id, ADDR_SUNIT_GET_SERVER_UNIT };
-    const raw = asm volatile (
-        \\pushl (%[buf])
-        \\movl %[g], %%ecx
-        \\movl %[t], %%edx
-        \\call *4(%[buf])
-        : [ret] "={eax}" (-> usize),
-        : [buf] "r" (&buf),
-          [g] "r" (@intFromPtr(pGame)),
-          [t] "r" (unit_type),
-        : .{ .ecx = true, .edx = true, .memory = true }
-    );
-    return if (raw == 0) null else @ptrFromInt(raw);
+// ============================================================================
+// Pure Internal Seam Tests (Candidate 05)
+// ============================================================================
+
+test "encodePacket0x26 strictly aligns header, buf[2]==0x00, color at [8], and length 12+N" {
+    var buf: [256]u8 = undefined;
+    const frame = encodePacket0x26(&buf, "Diablo Walks the Earth", COLOR_GOLD);
+    try std.testing.expectEqual(@as(usize, 12 + 22), frame.len);
+    try std.testing.expectEqual(@as(u8, 0x26), frame[0]);
+    try std.testing.expectEqual(@as(u8, 0x04), frame[1]);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[2]); // Regression lock for historic buf[2] bug
+    try std.testing.expectEqual(@as(u8, 0x00), frame[3]);
+    try std.testing.expectEqual(@as(u8, COLOR_GOLD), frame[8]);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[10]);
+    try std.testing.expectEqualStrings("Diablo Walks the Earth", frame[11 .. 11 + 22]);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[frame.len - 1]);
 }
 
-/// Remove and free an item unit: (pGame [ECX], pItem [EDX])
-pub fn removeItemAndFree(pGame: ?*anyopaque, pItem: *UnitAny) void {
-    const fn_addr: u32 = ADDR_ITEMS_REMOVE_AND_FREE;
-    asm volatile (
-        \\movl %[g], %%ecx
-        \\movl %[i], %%edx
-        \\call *%[func]
-        :
-        : [g] "r" (@intFromPtr(pGame)),
-          [i] "r" (@intFromPtr(pItem)),
-          [func] "r" (fn_addr),
-        : .{ .eax = true, .ecx = true, .edx = true, .memory = true }
-    );
+test "encodePacket0x26 caps payload at 200 bytes" {
+    var buf: [256]u8 = undefined;
+    const long_msg = [_]u8{'A'} ** 240;
+    const frame = encodePacket0x26(&buf, &long_msg, COLOR_GREEN);
+    try std.testing.expectEqual(@as(usize, 212), frame.len);
+    try std.testing.expectEqual(@as(u8, 0x00), frame[211]);
 }
 
-/// Get item class ID by 4-byte packed code (stdcall, 1 arg, ret 4)
-pub fn getItemClassIdByCode(code: u32) i32 {
-    const Fn = *const fn (u32) callconv(.winapi) i32;
-    const ptr: Fn = @ptrFromInt(ADDR_GET_ITEM_CLASSID_BY_CODE);
-    return ptr(code);
-}
-
-/// Generate NPC Item: ECX=pNpc, EDX=itemCode, stack: [pGame, 1, itemLevel, difficulty, page]
-pub fn generateNpcItem(pNpc: *UnitAny, pGame: ?*anyopaque, itemCode: u32, itemLevel: u32) ?*UnitAny {
-    var buf = [6]u32{
-        @intFromPtr(pGame),
-        1, // is_vendor = 1
-        itemLevel,
-        0, // difficulty
-        0, // page
-        ADDR_GENERATE_NPC_ITEM,
-    };
-    const raw = asm volatile (
-        \\pushl 16(%[buf])
-        \\pushl 12(%[buf])
-        \\pushl 8(%[buf])
-        \\pushl 4(%[buf])
-        \\pushl (%[buf])
-        \\movl %[npc], %%ecx
-        \\movl %[code], %%edx
-        \\call *20(%[buf])
-        : [ret] "={eax}" (-> usize),
-        : [buf] "r" (&buf),
-          [npc] "r" (@intFromPtr(pNpc)),
-          [code] "r" (itemCode),
-        : .{ .ecx = true, .edx = true, .memory = true }
-    );
-    return if (raw == 0) null else @ptrFromInt(raw);
+test "sanitizeName extracts valid ASCII and rejects empty or control bytes" {
+    var dst: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("SorcA", sanitizeName("SorcA\x00garbage", &dst));
+    try std.testing.expectEqualStrings("?", sanitizeName("\x00\x00", &dst));
+    try std.testing.expectEqualStrings("?", sanitizeName("\x01bad", &dst));
 }
