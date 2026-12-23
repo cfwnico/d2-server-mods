@@ -178,4 +178,4 @@ zig build -Doptimize=ReleaseSafe
 ```bash
 Game.exe ... --loaddll announcement.dll
 ```
-*(插件内建 Blizzard 256 字节启动命令行断言免杀补丁，与其它所有插件并存时参数超长零崩溃)*
+*(若同时挂载多个 DLL 导致命令行超过 256 字节，请配合 `cmdline_fix.dll` 使用)*

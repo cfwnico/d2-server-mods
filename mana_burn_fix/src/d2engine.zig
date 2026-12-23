@@ -15,9 +15,6 @@ extern "kernel32" fn VirtualProtect(
 pub const PAGE_EXECUTE_READWRITE: u32 = 0x40;
 
 // 1.14d Game.exe memory addresses
-// Blizzard's 256-byte command line assert: 0x00405755 (2 bytes: 7C 1F -> EB 1F)
-pub const ADDR_CMDLINE_ASSERT: usize = 0x00405755;
-
 // MONSTERUNIQUE_UMod25_ManaSteal (in 1.14d Game.exe, function starts at 0x005A1F90)
 // Buggy SHL instructions that multiply min/max mana drain by 256 prematurely:
 // 0x005A20BF: C1 E6 08 (shl esi, 8)
@@ -28,23 +25,6 @@ pub const ADDR_MANA_BURN_SHL_MAX: usize = 0x005A20D7;
 pub const ORIG_SHL_MIN_BYTES: [3]u8 = [_]u8{ 0xC1, 0xE6, 0x08 };
 pub const ORIG_SHL_MAX_BYTES: [3]u8 = [_]u8{ 0xC1, 0xE7, 0x08 };
 pub const NOP_BYTES: [3]u8 = [_]u8{ 0x90, 0x90, 0x90 };
-
-/// Bypass Blizzard's 256-byte command line assertion at 0x00405755
-pub fn patchCommandLineAssert() bool {
-    var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(ADDR_CMDLINE_ASSERT);
-
-    if (VirtualProtect(target, 2, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
-        return false;
-    }
-
-    target[0] = 0xEB; // JMP rel8
-    target[1] = 0x1F;
-
-    var dummy: u32 = 0;
-    _ = VirtualProtect(target, 2, old_protect, &dummy);
-    return true;
-}
 
 /// Applies the 6-byte NOP patch to remove the redundant 256x bit-shifts
 pub fn applyManaBurnFix() bool {

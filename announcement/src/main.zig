@@ -65,9 +65,6 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
     _ = reserved;
 
     if (reason == 1) { // DLL_PROCESS_ATTACH
-        // Patch Blizzard's 256-byte command line assert early before WinMain
-        _ = d2.patchCommandLineAssert();
-
         logger.initLock();
         logger.logMsg("Initializing Server Announcement Mod (v1.0.0)...\n", .{});
 

@@ -71,9 +71,6 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
     _ = reserved;
 
     if (reason == 1) { // DLL_PROCESS_ATTACH
-        // Bypass Blizzard's 256-byte command line assert early before WinMain
-        _ = d2.patchCommandLineAssert();
-
         logger.initLock();
         var sum_buf: [256]u8 = undefined;
         const summary = exchange.init(&sum_buf);

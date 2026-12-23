@@ -114,7 +114,6 @@ pub const COLOR_GREEN: u8 = 0x02;
 pub const COLOR_GOLD: u8 = 0x04;
 
 // Memory addresses in 1.14d Game.exe (fixed ImageBase 0x00400000, no ASLR)
-pub const ADDR_CMDLINE_ASSERT: usize = 0x00405755;
 pub const ADDR_PACKET_TABLE_0x33: usize = 0x006E0EB0;
 pub const ADDR_ORIG_SCMD_0x33: usize = 0x0054BB20;
 pub const ADDR_SERVER_SPAWN_MONSTER: usize = 0x005A4440;
@@ -361,23 +360,6 @@ var g_sell_hook_addr: usize = 0;
 
 var g_su_hook_installed: bool = false;
 var g_su_orig_bytes: [9]u8 = [_]u8{0} ** 9;
-
-/// Patch Blizzard's 256-byte command line assertion at 0x00405755 (`jl` -> `jmp`).
-pub fn patchCommandLineAssert() bool {
-    var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(ADDR_CMDLINE_ASSERT);
-
-    if (VirtualProtect(target, 2, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
-        return false;
-    }
-
-    target[0] = 0xEB; // JMP rel8
-    target[1] = 0x1F;
-
-    var dummy: u32 = 0;
-    _ = VirtualProtect(target, 2, old_protect, &dummy);
-    return true;
-}
 
 /// Install chained hook at Packet 0x33 dispatch table entry `0x006E0EB0`.
 pub fn hookPacket0x33(new_handler: *const anyopaque) bool {

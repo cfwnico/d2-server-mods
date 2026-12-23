@@ -72,26 +72,8 @@ pub const ADDR_ORIG_GAME_UPDATE_FUNC: usize = 0x0052D870;
 
 pub const ADDR_GET_PLAYER_FROM_CLIENT: usize = 0x00537860; // UnitAny* __stdcall(pClient, bActiveOnly)
 pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280; // EDI=pClient, stack: [len, pData]
-pub const ADDR_CMDLINE_ASSERT: usize = 0x00405755; // 2 bytes: 7c 1f
 
 pub const getPlayerFromClient: *const fn (?*anyopaque, BOOL) callconv(.winapi) ?*UnitAny = @ptrFromInt(ADDR_GET_PLAYER_FROM_CLIENT);
-
-/// Bypass Blizzard's 256-byte command line assertion at 0x00405755
-pub fn patchCommandLineAssert() bool {
-    var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(ADDR_CMDLINE_ASSERT);
-
-    if (VirtualProtect(target, 2, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
-        return false;
-    }
-
-    target[0] = 0xEB; // JMP rel8
-    target[1] = 0x1F;
-
-    var dummy: u32 = 0;
-    _ = VirtualProtect(target, 2, old_protect, &dummy);
-    return true;
-}
 
 /// Hook a 5-byte CALL site: replaces with CALL <rel32> to hook_fn
 pub fn hookCallSite(addr: usize, hook_fn: *const anyopaque) bool {
