@@ -157,9 +157,6 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: ?*anyop
 
     if (reason == DLL_PROCESS_ATTACH) {
         _ = DisableThreadLibraryCalls(hinst);
-        if (!patcher.patchCommandLineAssert(mem)) {
-            OutputDebugStringA("[cow_portal] WARN: command-line assert patch skipped (byte mismatch or protect error)\n");
-        }
         if (!g_hooks.install(mem, .{
             .check_hook = @intCast(@intFromPtr(&Hook_CheckCowKingBit)),
             .set_hook = @intCast(@intFromPtr(&Hook_SetCowKingBit)),
