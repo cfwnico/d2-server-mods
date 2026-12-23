@@ -14,7 +14,6 @@ d2-server-mods/
 ├── baal_waves/       # 地狱难度巴尔五小队与世界之石大殿增强插件（支持 JSON 深渊团本与常规多倍克隆双模式，径向散开，热重载）
 ├── cow_portal/       # 无限开启秘密奶牛关插件（击杀牛王后方块仍可开门，三难度支持，历史标记清理与阻断）
 ├── cube_enhance/     # 赫拉迪克方块综合增强插件（暗金重Roll、暗金单变量提满、四阶灵气附魔、Ebug打孔等）
-├── ladder_items/     # 天梯专属物品与符文之语解锁插件（23 个符文之语、方块升级、暗金掉落）
 ├── larzuk_socket/    # 拉苏克打孔任务无限重复插件（客户端零补丁、原版打孔规则常驻）
 ├── mana_burn_fix/    # 法力燃烧 256 倍秒空蓝 Bug 修复插件（纯服务端微创 NOP 修复、零 INI、零运行时开销）
 ├── rune_exchange/    # NPC 出售暗金置换符文与超级暗黑破坏神（DC）单房间触发二合一插件
@@ -34,7 +33,6 @@ d2-server-mods/
 | **Baal Waves / Abyss Raid** | [baal_waves/](baal_waves/) | `bin/baal_waves.dll`<br>`bin/baal_waves.json`<br>`bin/baal_waves.ini` | **毁灭王座巴尔五小队及世界之石大殿巴尔增强插件**：<br>1. **深渊团本模式（JSON 驱动）**：支持通过 `baal_waves.json` 配置献祭信物触发深渊 5 波自定义首领（独立血量/伤害倍率、光环、词缀、阶段掉落与全房公告）以及世界之石大殿超级巴尔；<br>2. **常规多倍克隆模式**：支持毁灭王座五小队 BOSS 与小怪完整倍增（含第 2 波骷髅法师群）及世界之石大殿最终巴尔（`baalcrab`）数量独立配置；<br>3. **地狱难度门禁与径向散开**：默认仅地狱难度生效，内置径向对称坐标散开算法避免多 BOSS 重叠卡模；<br>4. **双向 Call-Site Hook 与零冲突**：王座（`0x0054E67E`）与大殿（`0x0054E761`）高内聚拦截，与 DC 等插件零冲突，支持配置文件热重载。 |
 | **Cow Portal Repeatable** | [cow_portal/](cow_portal/) | `bin/cow_portal.dll`<br>`bin/cow_portal.ini` | **无限开启秘密奶牛关插件**：<br>1. **击杀牛王后无限开启红门**：彻底解除原版击杀母牛之王后无法开启红门的永久惩罚，罗格营地方块合成维特之脚+回城书永久有效；<br>2. **三难度全覆盖**：普通/噩梦/地狱三难度全部生效，支持 INI 难度模式控制；<br>3. **三位一体安全机制**：核心开门校验放行 + 历史老角色存档标记自动清理 + 牛王死亡写标阻断，零客户端补丁，保留牛王正常掉落。 |
 | **Cube Enhance** | [cube_enhance/](cube_enhance/) | `bin/cube_enhance.dll`<br>`bin/cube_enhance.ini` | **赫拉迪克方块综合增强引擎插件**：链式双向汇编 Trampoline 包装 Hook 0x4F，避免多插件冲突。已完整集成：<br>1. **暗金装备全变量重 Roll**（保持 ilvl/个性化/无形，天然孔数重抽，打孔及镶嵌物原子回滚安全保留）；<br>2. **暗金装备单变量最大化**（默认暗金 + 已辨识 SOJ + 溶解药剂，随机提满未满词条/升级防具底防，保留镶嵌物与个性化）；<br>3. **装备四阶随机灵气附魔**（原生 Stat 151，客户端免补丁即时显示蓝字，4 阶独立灵气池与权重，失败不扣符文）；<br>4. **无形防具打孔防御增强 (Ebug Socket)**（按房间+玩家隔离后置状态：暴雪原生引擎打孔 + 后置根 StatList 纯白字 1.5 倍防御无缝加成）。 |
-| **Ladder Items** | [ladder_items/](ladder_items/) | `bin/ladder_items.dll`<br>`bin/ladder_items.ini` | **纯服务端非天梯全面解锁**：<br>1. **全部 23 个天梯专属符文之语**（精神、眼光、无限、刚毅、悔恨等）；<br>2. **天梯专属方块公式**（高阶符文合成、底材升级）；<br>3. **天梯专属暗金装备掉落**（格利风之眼、死亡深度、泰瑞尔的力量等）；<br>延迟内存安全覆写，零时序冲突。 |
 | **Larzuk Infinite Socket** | [larzuk_socket/](larzuk_socket/) | `bin/larzuk_socket.dll`<br>`bin/larzuk_socket.ini` | **拉苏克打孔任务无限重复插件**：<br>1. **地狱打孔永久常驻**：击杀督军山克后打孔菜单永久可用（老角色进服自动恢复资格）；<br>2. **原版机制保留**：原版孔数规则、0 消耗、安全防悬浮与崩溃保护。 |
 | **Mana Burn Bugfix** | [mana_burn_fix/](mana_burn_fix/) | `bin/mana_burn_fix.dll` | **法力燃烧 256 倍秒空蓝 Bug 纯服务端修复插件 (v1.0.0)**：<br>1. **精准修复原版缺陷**：擦除 `Game.exe` 内存 `0x005A20BF` 与 `0x005A20D7` 处多余的 `shl reg, 8` 指令，彻底消除法力燃烧词缀 256 倍吸蓝溢出；<br>2. **极简零侵入**：无需 INI 配置文件、零运行时性能开销、100% 还原暴雪原版设计（重命名为 `.dll.disable` 即可停用）。 |
 | **Rune Exchange & Diablo Clone** | [rune_exchange/](rune_exchange/) | `bin/rune_exchange.dll`<br>`bin/rune_exchange.ini` | **暗金换符文与超级暗黑（DC）二合一交易插件**：统一管理售卖封包 Hook 0x33 与 SuperUnique 怪物生成拦截，杜绝多插件冲突。<br>1. **暗金置换高级符文**：默认置换 18#~30#（可拓展至 33#），支持全难度全幕 NPC，防刷原生不可回购销毁，商店货架即时刷新，绿色系统广播提示，动态加权 PRNG 抽取；<br>2. **超级暗黑破坏神 (DC) 单房间触发**：地狱难度向任意商人售卖 33# 符文（Zod）100% 触发当前房间 DC 事件，全房金色广播 `"Diablo Walks the Earth"`，野外首个 SuperUnique 经典替换为超级暗黑（ID 333），100% 掉落毁灭小护身符（Annihilus），严格单房间隔离与 LRU 状态淘汰；<br>3. **全动态 INI 热重载与链式 Hook 零冲突**。 |
@@ -53,7 +51,6 @@ cd announcement  && zig build -Doptimize=ReleaseSafe
 cd baal_waves    && zig build -Doptimize=ReleaseSafe
 cd cow_portal    && zig build -Doptimize=ReleaseSafe
 cd cube_enhance  && zig build -Doptimize=ReleaseSafe
-cd ladder_items  && zig build -Doptimize=ReleaseSafe
 cd larzuk_socket && zig build -Doptimize=ReleaseSafe
 cd mana_burn_fix && zig build -Doptimize=ReleaseSafe
 cd rune_exchange && zig build -Doptimize=ReleaseSafe
@@ -90,7 +87,6 @@ cd rune_exchange && zig build test
 
 3. **本地自动化部署脚本（位于上级工作区 `../temp/`，不纳入本仓库）**：
    - `../temp/deploy_cube_enhance.py`：一键部署 Cube Enhance
-   - `../temp/deploy_ladder.py`：一键部署 Ladder Items
    - `../temp/deploy_mod.py`：通用插件部署与热更新脚本（支持 SFTP 上传与 Pod 滚动重启）
 
 ---
@@ -107,7 +103,6 @@ cd rune_exchange && zig build test
 - [Baal Waves 巴尔五小队及世界之石大殿增强技术文档](baal_waves/README.md)
 - [Cow Portal Repeatable 无限开启秘密奶牛关详细技术文档](cow_portal/README.md)
 - [Cube Enhance 详细技术文档](cube_enhance/README.md)
-- [Ladder Items 详细技术文档](ladder_items/README.md)
 - [Larzuk Infinite Socket 拉苏克无限打孔详细技术文档](larzuk_socket/README.md)
 - [Mana Burn Bugfix 服务端法力燃烧修复技术文档](mana_burn_fix/README.md)
 - [Rune Exchange & Diablo Clone 详细技术文档](rune_exchange/README.md)
