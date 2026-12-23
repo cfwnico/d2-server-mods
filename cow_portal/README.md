@@ -81,4 +81,4 @@ zig build -Doptimize=ReleaseSafe
 ```bash
 Game.exe ... --loaddll cow_portal.dll
 ```
-*(插件已内置 `0x00405755` 256 字节命令行断言幂等补丁，挂载多个 DLL 参数超长不会崩溃)*
+*(若同时挂载多个 DLL 导致命令行超过 256 字节，请配合 `cmdline_fix.dll` 使用)*
