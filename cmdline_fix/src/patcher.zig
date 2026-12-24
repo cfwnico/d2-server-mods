@@ -47,17 +47,28 @@ pub const CmdlineAssertPatch = struct {
 
     /// Restore the original `7C 1F` bytes only if this instance applied the
     /// patch and our exact `EB 1F` bytes are still present.
+    /// - If not applied by us, returns true without touching memory.
+    /// - If current bytes were modified externally, clears `applied_by_us = false`
+    ///   and returns false without clobbering.
+    /// - If `read` or `writeExecutable` fails, retains `applied_by_us = true`
+    ///   and returns false so a retry can restore the original bytes.
     pub fn uninstall(self: *CmdlineAssertPatch, mem: anytype) bool {
         if (!self.applied_by_us) return true;
 
         var current: [2]u8 = undefined;
-        const still_ours = mem.read(ADDR_CMDLINE_ASSERT, &current) and
-            std.mem.eql(u8, &current, &PATCHED_CMDLINE_ASSERT_BYTES);
+        if (!mem.read(ADDR_CMDLINE_ASSERT, &current)) {
+            return false;
+        }
+        if (!std.mem.eql(u8, &current, &PATCHED_CMDLINE_ASSERT_BYTES)) {
+            self.applied_by_us = false;
+            return false;
+        }
 
+        if (!mem.writeExecutable(ADDR_CMDLINE_ASSERT, &ORIG_CMDLINE_ASSERT_BYTES)) {
+            return false;
+        }
         self.applied_by_us = false;
-        if (!still_ours) return false;
-
-        return mem.writeExecutable(ADDR_CMDLINE_ASSERT, &ORIG_CMDLINE_ASSERT_BYTES);
+        return true;
     }
 };
 
@@ -152,4 +163,33 @@ test "install and uninstall handle memory failures and external modification saf
     try std.testing.expect(!patch.uninstall(&mem));
     try std.testing.expect(!patch.isAppliedByUs());
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0xCC, 0xCC }, &mem.bytes);
+}
+
+test "uninstall retains ownership when read or write fails so a retry can restore vanilla bytes" {
+    var mem = FakeMemory.initVanilla();
+    var patch = CmdlineAssertPatch{};
+
+    try std.testing.expect(patch.install(&mem));
+    try std.testing.expect(patch.isAppliedByUs());
+
+    // Simulate transient read failure on uninstall.
+    mem.read_ok = false;
+    try std.testing.expect(!patch.uninstall(&mem));
+    try std.testing.expect(patch.isAppliedByUs());
+    try std.testing.expectEqual(@as(usize, 1), mem.write_count);
+
+    // Simulate VirtualProtect/write failure on uninstall.
+    mem.read_ok = true;
+    mem.write_ok = false;
+    try std.testing.expect(!patch.uninstall(&mem));
+    try std.testing.expect(patch.isAppliedByUs());
+    try std.testing.expectEqual(@as(usize, 1), mem.write_count);
+    try std.testing.expectEqualSlices(u8, &PATCHED_CMDLINE_ASSERT_BYTES, &mem.bytes);
+
+    // Retry once memory write succeeds.
+    mem.write_ok = true;
+    try std.testing.expect(patch.uninstall(&mem));
+    try std.testing.expect(!patch.isAppliedByUs());
+    try std.testing.expectEqual(@as(usize, 2), mem.write_count);
+    try std.testing.expectEqualSlices(u8, &ORIG_CMDLINE_ASSERT_BYTES, &mem.bytes);
 }

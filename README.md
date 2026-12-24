@@ -11,6 +11,7 @@
 | 插件名称 | 功能简要说明 |
 | :--- | :--- |
 | [**Server Announcement**](announcement/) | **服务端系统公告**：<br>• **进服/建房推送**：玩家进服或创建新房间时，自动发送多条欢迎与规则提示；<br>• **房内定时广播**：支持按时间间隔向全房发送公告，可选顺序轮播、随机或全量推送；<br>• **自定义颜色与双语**：支持多种文字颜色，兼容中英文客户端，修改配置即时生效。 |
+| [**Anya Portal**](anya_portal/) | **安雅红门永久保留**：<br>• **踩小站红门不关闭**：普通、噩梦、地狱三难度下，**房主**完成**背叛的哈洛加斯**并激活**痛苦之厅小站**后，新建房间依然在安雅身旁生成**安雅红门**；<br>• **无损兼容老角色与即插即用**：保留**冰之囚牢**前置条件与**房主**判定语义，不改动存档小站（老角色自动恢复红门且小站照常可用），零 INI、零日志、零运行时开销。 |
 | [**Baal Waves / Abyss Raid**](baal_waves/) | **巴尔王座与深渊挑战**：<br>• **常规多倍刷怪**：支持将毁灭王座巴尔五小队（含小怪）及最终巴尔数量成倍增加，怪物自动散开避免重叠卡死；<br>• **深渊团本模式**：支持献祭指定物品召唤高难度深渊 5 波自定义首领与超级巴尔，拥有专属血量/伤害、光环、词缀、阶段掉落与全房公告；<br>• **地狱限定与热更新**：默认仅在地狱难度生效，支持自由切换模式，修改配置即时生效。 |
 | [**Cmdline Fix**](cmdline_fix/) | **多插件启动支持**：<br>• **解除启动限制**：解除原版服务端启动命令长度限制，支持同时挂载大量插件而不触发启动崩溃；<br>• **即插即用**：无需任何配置或额外文件，放入即生效。 |
 | [**Cow Portal Repeatable**](cow_portal/) | **无限开启秘密奶牛关**：<br>• **击杀牛王照样开门**：全角色在普通、噩梦、地狱三难度下，击杀牛王后仍可无限次开启奶牛关红门（老角色存档也会自动解除限制）；<br>• **原汁原味、即插即用**：保留原版通关后在罗格营地开门的规则与牛王正常掉落，无需任何配置。 |
@@ -27,6 +28,7 @@
 ```text
 d2-server-mods/
 ├── announcement/     # 全功能系统公告推送插件（进服/创房多条推送、房间周期轮播/随机/全推、自定义颜色、中英双语、热重载）
+├── anya_portal/      # 安雅红门永久保留插件（即插即用静默插件，激活痛苦之厅小站并完成背叛的哈洛加斯后仍保留安雅红门）
 ├── baal_waves/       # 地狱难度巴尔五小队与世界之石大殿增强插件（支持 JSON 深渊团本与常规多倍克隆双模式，径向散开，热重载）
 ├── cmdline_fix/      # 256 字节命令行断言解除补丁插件（多 DLL 挂载防启动崩溃、零 INI、零日志）
 ├── cow_portal/       # 无限开启秘密奶牛关插件（即插即用、零 INI、零日志文件，全角色全难度击杀牛王后仍可开门）
@@ -37,6 +39,7 @@ d2-server-mods/
 ├── rune_exchange/    # NPC 出售暗金置换符文与超级暗黑破坏神（DC）单房间触发二合一插件
 ├── docs/             # 协作与 Agent 工作流规范文档
 ├── AGENTS.md         # 仓库开发铁律与 Agent 协作约定
+├── GLOSSARY.md       # 领域术语表与统一用语规范
 ├── 插件开发指南.md     # 1.14d 服务端插件逆向、Hook、热重载与工程骨架规范
 └── README.md         # 插件总目录索引与通用构建部署说明
 ```
@@ -52,6 +55,7 @@ d2-server-mods/
 ```bash
 # 进入各插件子目录编译 ReleaseSafe 生产版本：
 cd announcement  && zig build -Doptimize=ReleaseSafe
+cd anya_portal   && zig build -Doptimize=ReleaseSafe
 cd baal_waves    && zig build -Doptimize=ReleaseSafe
 cd cmdline_fix   && zig build -Doptimize=ReleaseSafe
 cd cow_portal    && zig build -Doptimize=ReleaseSafe
@@ -69,6 +73,7 @@ cd rune_exchange && zig build -Doptimize=ReleaseSafe
 以下包含核心逻辑、补丁校验与数值算法的插件提供原生 Zig 自动化测试套件：
 
 ```bash
+cd anya_portal   && zig build test
 cd cmdline_fix   && zig build test
 cd cow_portal    && zig build test
 cd cube_enhance  && zig build test
@@ -88,12 +93,12 @@ cd rune_exchange && zig build test
 
 2. **快速部署命令**：
    ```bash
-   # 将目标插件 bin/ 目录下的 .dll 及配置文件（.ini / .json，cmdline_fix / cow_portal / infinite_ammo / larzuk_socket / mana_burn_fix 无需配置文件）
+   # 将目标插件 bin/ 目录下的 .dll 及配置文件（.ini / .json，anya_portal / cmdline_fix / cow_portal / infinite_ammo / larzuk_socket / mana_burn_fix 无需配置文件）
    # 拷贝至服务器对应 mods 目录后，执行优雅滚动重启以载入新 DLL：
    sudo k3s kubectl rollout restart deployment/d2gs-1-14d -n realm
    ```
    - 仅修改支持热重载的 `.ini` / `.json` 配置时，无需重启容器即可生效。
-   - 需临时停用某个无开关插件（如 `cmdline_fix.dll`、`cow_portal.dll`、`infinite_ammo.dll`、`larzuk_socket.dll`、`mana_burn_fix.dll`）时，可将其重命名为 `*.dll.disable` 并重启容器。
+   - 需临时停用某个无开关插件（如 `anya_portal.dll`、`cmdline_fix.dll`、`cow_portal.dll`、`infinite_ammo.dll`、`larzuk_socket.dll`、`mana_burn_fix.dll`）时，可将其重命名为 `*.dll.disable` 并重启容器。
 
 3. **本地自动化部署脚本（位于上级工作区 `../temp/`，不纳入本仓库）**：
    - `../temp/deploy_cube_enhance.py`：一键部署 Cube Enhance
@@ -106,10 +111,12 @@ cd rune_exchange && zig build test
 ### 通用开发与协作规范
 - [暗黑破坏神 II 1.14d 服务端特色功能插件开发指南](插件开发指南.md)
 - [仓库开发铁律与 Agent 协作约定 (AGENTS.md)](AGENTS.md)
+- [领域术语表与统一用语规范 (GLOSSARY.md)](GLOSSARY.md)
 
 ### 各插件详细技术文档
 详细技术原理、内存地址偏移、Hook 机制、配置表、加权/随机算法数学模型与源码说明，请查阅各插件目录文档：
 - [Server Announcement 详细技术文档与使用指南](announcement/README.md)
+- [Anya Portal 安雅红门永久保留技术文档](anya_portal/README.md)
 - [Baal Waves 巴尔五小队及世界之石大殿增强技术文档](baal_waves/README.md)
 - [Cmdline Fix 命令行 256 字节限制补丁技术文档](cmdline_fix/README.md)
 - [Cow Portal Repeatable 无限开启秘密奶牛关详细技术文档](cow_portal/README.md)
