@@ -22,6 +22,7 @@
 | [**MF Bonus**](mf_bonus/) | **全局寻宝值加成**：<br>• **掉落结算层叠加**：全职业、全等级、全难度统一为存在有效**归属玩家**（玩家自身、雇佣兵或召唤物）的掉落叠加一次可配置的**原始寻宝值**，由原版递减公式自动换算**有效寻宝值**；<br>• **启动只读与零存档污染**：启动期一次性冻结 `mf_bonus.ini`（缺失时 Fail-Closed 默认 `BonusMF=0`），运行期零锁、零文件 I/O、零存档接触，客户端零补丁。 |
 | [**Rune Exchange & Diablo Clone**](rune_exchange/) | **暗金换符文与超级暗黑 (DC) 触发**：<br>• **暗金换高级符文**：全难度任意商人处出售暗金装备，可直接兑换 18#～30#（可配至 33#）高级符文，兑换后装备销毁不可回购、货架即时刷新并发送绿色提示；<br>• **单房间召唤超级暗黑**：地狱难度向任意商人出售 1 枚 33# 符文，100% 触发当前房间事件并全房金色提示，野外遇到的第一个特殊固定怪物会变成超级暗黑，必掉毁灭小护身符；<br>• **房间隔离与热更新**：事件仅限当前触发房间生效，修改配置即时生效。 |
 | [**Viper Bug Fix**](viper_bug_fix/) | **墓穴毒蛇伤害缺陷修复**：<br>• **后置纯毒素过滤**：拦截投射物伤害计算，针对**毒蛇毒云**（`Id 649`）仅保留原版随难度缩放的毒素伤害并清零异常继承的物理、元素、吸取与命中标志，彻底消除每帧瞬秒 Bug；<br>• **零误伤、即插即用**：**毒蛇标枪**（`Id 648`）直击与其他投射物完全不受影响，零 INI、零日志、客户端零补丁。 |
+| [**Virtual Stash**](virtual_stash/) | **虚拟多页储藏箱**：<br>• **客户端零补丁多页扩展**：复用原版 `6×8` 储藏箱视图，为资料片（LoD）角色提供 `1..50` 页个人储藏空间，支持右下角**翻页令牌**（含光标持物跨页搬运与老角色占格避让）及静默 `.p` 聊天指令，也可设 `enable_tokens = 0` 回归满 48 格纯指令模式；<br>• **基础页零污染与防复制优先**：伴生 Go `pgx/v5` 无状态存储 Sidecar + PostgreSQL 独立 Schema 按 4 个**模式隔离域**持久化**扩展页**，所有存盘透明代写纯净**基础页** `.d2s`，内置角色级单调版本号围栏、交易静默回切、`carry1`/任务品禁入与硬核阵亡即时归档。 |
 
 ---
 
@@ -41,6 +42,7 @@ d2-server-mods/
 ├── mf_bonus/         # 全局寻宝值加成功能型可配置插件（掉落结算层单点拦截，启动期只读 INI 冻结原始寻宝值）
 ├── rune_exchange/    # NPC 出售暗金置换符文与超级暗黑破坏神（DC）单房间触发二合一插件
 ├── viper_bug_fix/    # 墓穴毒蛇伤害缺陷修复插件（即插即用静默插件，毒蛇毒云后置纯毒素过滤、消除异常物理/元素瞬秒）
+├── virtual_stash/    # 虚拟多页储藏箱功能型可配置插件（32-bit DLL + Go pgx/v5 Sidecar，基础页零污染、翻页令牌/静默 .p、防复制优先与硬核归档）
 ├── docs/             # 协作与 Agent 工作流规范文档
 ├── AGENTS.md         # 仓库开发铁律与 Agent 协作约定
 ├── GLOSSARY.md       # 领域术语表与统一用语规范
@@ -70,6 +72,7 @@ cd mana_burn_fix && zig build -Doptimize=ReleaseSafe
 cd mf_bonus      && zig build -Doptimize=ReleaseSafe
 cd rune_exchange && zig build -Doptimize=ReleaseSafe
 cd viper_bug_fix && zig build -Doptimize=ReleaseSafe
+cd virtual_stash && zig build -Doptimize=ReleaseSafe
 ```
 
 编译产物（`.dll` 与 `.pdb` 调试符号文件）会自动同步输出至各自子目录下的 `bin/` 文件夹中。
@@ -88,6 +91,8 @@ cd larzuk_socket && zig build test
 cd mf_bonus      && zig build test
 cd rune_exchange && zig build test
 cd viper_bug_fix && zig build test
+cd virtual_stash && zig build test
+cd virtual_stash/sidecar && go test ./...
 ```
 
 ---
@@ -135,3 +140,4 @@ cd viper_bug_fix && zig build test
 - [MF Bonus 全局寻宝值加成技术文档](mf_bonus/README.md)
 - [Rune Exchange & Diablo Clone 详细技术文档](rune_exchange/README.md)
 - [Viper Bug Fix 墓穴毒蛇伤害缺陷修复技术文档](viper_bug_fix/README.md)
+- [Virtual Stash 虚拟多页储藏箱技术文档与运维手册](virtual_stash/README.md)
