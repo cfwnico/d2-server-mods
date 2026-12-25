@@ -276,6 +276,15 @@ pub const ADDR_SPAWN_PRESET_MONSTER: usize = 0x0054E490;
 
 pub const ADDR_GAME_TICK_CALL: usize = 0x0052FD19; // Call inside QSERVER_TickAllGames
 pub const ADDR_ORIG_GAME_UPDATE_FUNC: usize = 0x0052D870;
+pub export var prev_game_tick_call: usize = ADDR_ORIG_GAME_UPDATE_FUNC;
+
+pub const CallSiteHookState = struct {
+    orig_bytes: [5]u8 = [_]u8{0} ** 5,
+    patched_bytes: [5]u8 = [_]u8{0} ** 5,
+    installed: bool = false,
+};
+
+pub var game_tick_hook_state: CallSiteHookState = .{};
 
 pub const ADDR_KILLMONSTER_ENTRY: usize = 0x0057CCB0; // SERVER_KillMonster
 pub const ADDR_KILLMONSTER_REJOIN: usize = 0x0057CCB6;
@@ -408,27 +417,105 @@ pub fn hookAddress(addr: usize, new_val: usize) bool {
     return true;
 }
 
+/// Encode a 5-byte x86 `CALL rel32` (0xE8) or `JMP rel32` (0xE9) instruction
+/// using wrapping unsigned arithmetic so high DLL base addresses (>= 0x80000000
+/// under Wine/LAA) never overflow under `ReleaseSafe`.
+pub fn encodeRel32Instr(opcode: u8, site: u32, target: u32) [5]u8 {
+    const rel: u32 = target -% site -% 5;
+    var out: [5]u8 = undefined;
+    out[0] = opcode;
+    std.mem.writeInt(u32, out[1..5], rel, .little);
+    return out;
+}
+
+/// Decode the target virtual address of a 5-byte x86 `CALL rel32` (0xE8) or
+/// `JMP rel32` (0xE9) instruction.
+pub fn decodeRel32Target(site: u32, instr: *const [5]u8) ?u32 {
+    if (instr[0] != 0xE8 and instr[0] != 0xE9) return null;
+    const rel = std.mem.readInt(u32, instr[1..5], .little);
+    return site +% 5 +% rel;
+}
+
+/// Pure call-site chaining logic operating on a 5-byte instruction buffer (host-testable).
+pub fn applyChainedCallPatch(
+    call_site: u32,
+    hook_addr: u32,
+    site_bytes: *[5]u8,
+    prev_target_out: *usize,
+    state: *CallSiteHookState,
+) bool {
+    if (site_bytes[0] != 0xE8) return false;
+    const prev = decodeRel32Target(call_site, site_bytes) orelse return false;
+    if (prev == hook_addr) {
+        return true;
+    }
+
+    const patched = encodeRel32Instr(0xE8, call_site, hook_addr);
+    state.orig_bytes = site_bytes.*;
+    state.patched_bytes = patched;
+    state.installed = true;
+    prev_target_out.* = @as(usize, prev);
+    site_bytes.* = patched;
+    return true;
+}
+
+/// Pure call-site unhook logic: restores captured previous bytes only if our exact
+/// patched bytes are still present (avoids clobbering hooks chained after us).
+pub fn revertChainedCallPatch(site_bytes: *[5]u8, state: *CallSiteHookState) bool {
+    if (!state.installed) return true;
+    const still_ours = std.mem.eql(u8, site_bytes, &state.patched_bytes);
+    if (still_ours) {
+        site_bytes.* = state.orig_bytes;
+    }
+    state.installed = false;
+    return still_ours;
+}
+
+pub fn hookGameTickChained(hook_fn: *const anyopaque) bool {
+    var old_protect: u32 = 0;
+    const target: *[5]u8 = @ptrFromInt(ADDR_GAME_TICK_CALL);
+    if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) return false;
+
+    const ok = applyChainedCallPatch(
+        @truncate(ADDR_GAME_TICK_CALL),
+        @truncate(@intFromPtr(hook_fn)),
+        target,
+        &prev_game_tick_call,
+        &game_tick_hook_state,
+    );
+
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, 5, old_protect, &dummy);
+    return ok;
+}
+
+pub fn unhookGameTickChained() bool {
+    if (!game_tick_hook_state.installed) return true;
+    var old_protect: u32 = 0;
+    const target: *[5]u8 = @ptrFromInt(ADDR_GAME_TICK_CALL);
+    if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) return false;
+
+    const restored = revertChainedCallPatch(target, &game_tick_hook_state);
+
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, 5, old_protect, &dummy);
+    return restored;
+}
+
 pub fn hookCallSite(addr: usize, hook_fn: *const anyopaque) bool {
     var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(addr);
+    const target: *[5]u8 = @ptrFromInt(addr);
     if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) return false;
 
     if (addr == ADDR_DIABLO_AI_CALL) {
-        if (target[0] == 0xE8 or target[0] == 0xE9) {
-            const rel = std.mem.readInt(i32, target[1..5], .little);
-            prev_diablo_ai_call = (addr +% 5) +% @as(usize, @bitCast(rel));
+        if (decodeRel32Target(@truncate(addr), target)) |prev| {
+            prev_diablo_ai_call = @as(usize, prev);
         } else {
             prev_diablo_ai_call = ADDR_ORIG_BOSS_AI;
         }
     }
 
-    const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(hook_fn))) - @as(isize, @bitCast(addr)) - 5));
-    const rb: [4]u8 = @bitCast(rel);
-    target[0] = 0xE8; // CALL rel32
-    target[1] = rb[0];
-    target[2] = rb[1];
-    target[3] = rb[2];
-    target[4] = rb[3];
+    target.* = encodeRel32Instr(0xE8, @truncate(addr), @truncate(@intFromPtr(hook_fn)));
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 5, old_protect, &dummy);
     return true;
@@ -436,25 +523,18 @@ pub fn hookCallSite(addr: usize, hook_fn: *const anyopaque) bool {
 
 pub fn hookJmp5(addr: usize, hook_fn: *const anyopaque) bool {
     var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(addr);
+    const target: *[5]u8 = @ptrFromInt(addr);
     if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) return false;
 
     if (addr == ADDR_MEPHISTO_AI_CALL) {
-        if (target[0] == 0xE9 or target[0] == 0xE8) {
-            const rel = std.mem.readInt(i32, target[1..5], .little);
-            prev_mephisto_ai_call = (addr +% 5) +% @as(usize, @bitCast(rel));
+        if (decodeRel32Target(@truncate(addr), target)) |prev| {
+            prev_mephisto_ai_call = @as(usize, prev);
         } else {
             prev_mephisto_ai_call = 0;
         }
     }
 
-    const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(hook_fn))) - @as(isize, @bitCast(addr)) - 5));
-    const rb: [4]u8 = @bitCast(rel);
-    target[0] = 0xE9; // JMP rel32
-    target[1] = rb[0];
-    target[2] = rb[1];
-    target[3] = rb[2];
-    target[4] = rb[3];
+    target.* = encodeRel32Instr(0xE9, @truncate(addr), @truncate(@intFromPtr(hook_fn)));
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 5, old_protect, &dummy);
     return true;
@@ -481,27 +561,20 @@ pub fn hookJmp6(addr: usize, hook_fn: *const anyopaque) bool {
 
     if (addr == ADDR_KILLMONSTER_ENTRY) {
         if (target[0] == 0xE9) {
-            const rel = std.mem.readInt(i32, target[1..5], .little);
-            prev_killmonster_entry = (addr +% 5) +% @as(usize, @bitCast(rel));
+            prev_killmonster_entry = @as(usize, decodeRel32Target(@truncate(addr), target[0..5]).?);
         } else {
             prev_killmonster_entry = 0;
         }
     } else if (addr == ADDR_SPAWN_MONSTER_ENTRY) {
         if (target[0] == 0xE9) {
-            const rel = std.mem.readInt(i32, target[1..5], .little);
-            prev_spawnmonster_entry = (addr +% 5) +% @as(usize, @bitCast(rel));
+            prev_spawnmonster_entry = @as(usize, decodeRel32Target(@truncate(addr), target[0..5]).?);
         } else {
             prev_spawnmonster_entry = 0;
         }
     }
 
-    const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(hook_fn))) - @as(isize, @bitCast(addr)) - 5));
-    const rb: [4]u8 = @bitCast(rel);
-    target[0] = 0xE9; // JMP rel32
-    target[1] = rb[0];
-    target[2] = rb[1];
-    target[3] = rb[2];
-    target[4] = rb[3];
+    const jmp = encodeRel32Instr(0xE9, @truncate(addr), @truncate(@intFromPtr(hook_fn)));
+    @memcpy(target[0..5], &jmp);
     target[5] = 0x90; // NOP
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 6, old_protect, &dummy);
@@ -516,6 +589,65 @@ pub fn unhookJmp6(addr: usize, orig_bytes: *const [6]u8) bool {
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 6, old_protect, &dummy);
     return true;
+}
+
+test "encodeRel32Instr matches 1.14d vanilla call sites and handles high Wine/LAA bases" {
+    try std.testing.expectEqualSlices(
+        u8,
+        &ORIG_GAME_TICK_CALL_BYTES,
+        &encodeRel32Instr(0xE8, @truncate(ADDR_GAME_TICK_CALL), @truncate(ADDR_ORIG_GAME_UPDATE_FUNC)),
+    );
+    try std.testing.expectEqualSlices(
+        u8,
+        &ORIG_CALL_SITE_PRESET_SPAWN_BYTES,
+        &encodeRel32Instr(0xE8, @truncate(ADDR_CALL_SITE_PRESET_SPAWN), @truncate(ADDR_SPAWN_SUPER_UNIQUE)),
+    );
+
+    const high_targets = [_]u32{ 0x80000000, 0x80004321, 0xE1234567, 0xFFFFF000 };
+    for (high_targets) |target| {
+        const call_ins = encodeRel32Instr(0xE8, @truncate(ADDR_GAME_TICK_CALL), target);
+        try std.testing.expectEqual(@as(?u32, target), decodeRel32Target(@truncate(ADDR_GAME_TICK_CALL), &call_ins));
+        const jmp_ins = encodeRel32Instr(0xE9, @truncate(ADDR_KILLMONSTER_ENTRY), target);
+        try std.testing.expectEqual(@as(?u32, target), decodeRel32Target(@truncate(ADDR_KILLMONSTER_ENTRY), &jmp_ins));
+    }
+}
+
+test "applyChainedCallPatch chains baal_waves with announcement at 0x0052FD19 in both load orders" {
+    const site: u32 = @truncate(ADDR_GAME_TICK_CALL);
+    const vanilla: u32 = @truncate(ADDR_ORIG_GAME_UPDATE_FUNC);
+    const ann_hook: u32 = 0x80101010;
+    const baal_hook: u32 = 0x80202020;
+
+    // Order 1: announcement first, baal_waves second
+    var mem1 = ORIG_GAME_TICK_CALL_BYTES;
+    var prev_ann: usize = vanilla;
+    var st_ann: CallSiteHookState = .{};
+    var prev_baal: usize = vanilla;
+    var st_baal: CallSiteHookState = .{};
+
+    try std.testing.expect(applyChainedCallPatch(site, ann_hook, &mem1, &prev_ann, &st_ann));
+    try std.testing.expectEqual(@as(usize, vanilla), prev_ann);
+    try std.testing.expect(applyChainedCallPatch(site, baal_hook, &mem1, &prev_baal, &st_baal));
+    try std.testing.expectEqual(@as(usize, ann_hook), prev_baal);
+    try std.testing.expectEqual(@as(?u32, baal_hook), decodeRel32Target(site, &mem1));
+
+    // Unwind LIFO: baal_waves restores announcement, then announcement restores vanilla
+    try std.testing.expect(revertChainedCallPatch(&mem1, &st_baal));
+    try std.testing.expectEqual(@as(?u32, ann_hook), decodeRel32Target(site, &mem1));
+    try std.testing.expect(revertChainedCallPatch(&mem1, &st_ann));
+    try std.testing.expectEqualSlices(u8, &ORIG_GAME_TICK_CALL_BYTES, &mem1);
+
+    // Order 2: baal_waves first, announcement second; baal_waves detaching early must not clobber announcement
+    var mem2 = ORIG_GAME_TICK_CALL_BYTES;
+    prev_baal = vanilla;
+    st_baal = .{};
+    prev_ann = vanilla;
+    st_ann = .{};
+    try std.testing.expect(applyChainedCallPatch(site, baal_hook, &mem2, &prev_baal, &st_baal));
+    try std.testing.expect(applyChainedCallPatch(site, ann_hook, &mem2, &prev_ann, &st_ann));
+    try std.testing.expectEqual(@as(usize, baal_hook), prev_ann);
+    try std.testing.expect(!revertChainedCallPatch(&mem2, &st_baal));
+    try std.testing.expectEqual(@as(?u32, ann_hook), decodeRel32Target(site, &mem2));
 }
 
 pub fn getUnitRoom1(pUnit: *const UnitAny) ?*Room1 {

@@ -128,6 +128,7 @@ pub export fn Hook_KillMonsterShim() callconv(.naked) void {
 }
 
 /// Hook Trampoline for Game Tick (inside QSERVER_TickAllGames at 0x0052FD19)
+/// Chains to the previous handler (vanilla 0x0052D870 or another plugin such as announcement).
 pub export fn Hook_GameTick() callconv(.naked) void {
     asm volatile (
         \\pushal
@@ -140,8 +141,7 @@ pub export fn Hook_GameTick() callconv(.naked) void {
         \\movl %%ebx, %%esp
         \\popfl
         \\popal
-        \\movl $0x0052D870, %%eax
-        \\jmp *%%eax
+        \\jmp *_prev_game_tick_call
         :
         : [handler] "X" (&spawner.onGameTick),
     );
@@ -342,9 +342,9 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
             logger.logMsg("FAILED to hook KillMonster at 0x{X:08}!\n", .{d2.ADDR_KILLMONSTER_ENTRY});
         }
 
-        // 4. Hook Game Tick (0x0052FD19)
-        if (d2.hookCallSite(d2.ADDR_GAME_TICK_CALL, &Hook_GameTick)) {
-            logger.logMsg("Successfully hooked GameTick at 0x{X:08}!\n", .{d2.ADDR_GAME_TICK_CALL});
+        // 4. Hook Game Tick (0x0052FD19) with call-site chaining
+        if (d2.hookGameTickChained(&Hook_GameTick)) {
+            logger.logMsg("Successfully hooked GameTick at 0x{X:08}! (prev_hook=0x{X:08})\n", .{ d2.ADDR_GAME_TICK_CALL, d2.prev_game_tick_call });
         } else {
             logger.logMsg("FAILED to hook GameTick at 0x{X:08}!\n", .{d2.ADDR_GAME_TICK_CALL});
         }
@@ -380,7 +380,7 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
         _ = d2.unhookJmp6(d2.ADDR_SPAWN_MONSTER_ENTRY, &d2.ORIG_SPAWN_MONSTER_ENTRY_BYTES);
         _ = d2.unhookCallSite(d2.ADDR_DIABLO_AI_CALL, &d2.ORIG_DIABLO_AI_CALL_BYTES);
         _ = d2.unhookJmp5(d2.ADDR_MEPHISTO_AI_CALL, &d2.ORIG_MEPHISTO_AI_CALL_BYTES);
-        _ = d2.unhookCallSite(d2.ADDR_GAME_TICK_CALL, &d2.ORIG_GAME_TICK_CALL_BYTES);
+        _ = d2.unhookGameTickChained();
 
         logger.logMsg("Baal Waves Mod detached. Restored all hooks.\n", .{});
         logger.closeLog();

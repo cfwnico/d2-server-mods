@@ -75,43 +75,118 @@ pub const ADDR_SEND_PACKET_HELPER: usize = 0x0053B280; // EDI=pClient, stack: [l
 
 pub const getPlayerFromClient: *const fn (?*anyopaque, BOOL) callconv(.winapi) ?*UnitAny = @ptrFromInt(ADDR_GET_PLAYER_FROM_CLIENT);
 
-/// Hook a 5-byte CALL site: replaces with CALL <rel32> to hook_fn
-pub fn hookCallSite(addr: usize, hook_fn: *const anyopaque) bool {
-    var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(addr);
+/// Chained previous targets for shared 1.14d call sites (default to vanilla functions).
+pub export var prev_client_join_call: usize = ADDR_ORIG_CLIENT_JOIN_EVENT_FUNC;
+pub export var prev_game_tick_call: usize = ADDR_ORIG_GAME_UPDATE_FUNC;
 
-    if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
-        return false;
+pub const CallSiteHookState = struct {
+    orig_bytes: [5]u8 = [_]u8{0} ** 5,
+    patched_bytes: [5]u8 = [_]u8{0} ** 5,
+    installed: bool = false,
+};
+
+pub var join_hook_state: CallSiteHookState = .{};
+pub var tick_hook_state: CallSiteHookState = .{};
+
+/// Encode a 32-bit x86 `CALL rel32` instruction using wrapping unsigned
+/// arithmetic so high DLL base addresses (>= 0x80000000 under Wine/LAA) never
+/// overflow under `ReleaseSafe`.
+pub fn encodeRel32Call(call_site: u32, target: u32) [5]u8 {
+    const rel: u32 = target -% call_site -% 5;
+    var out: [5]u8 = undefined;
+    out[0] = 0xE8;
+    std.mem.writeInt(u32, out[1..5], rel, .little);
+    return out;
+}
+
+/// Decode the target virtual address of a 5-byte x86 `CALL rel32` instruction.
+pub fn decodeRel32CallTarget(call_site: u32, instr: *const [5]u8) ?u32 {
+    if (instr[0] != 0xE8) return null;
+    const rel = std.mem.readInt(u32, instr[1..5], .little);
+    return call_site +% 5 +% rel;
+}
+
+comptime {
+    std.debug.assert(std.mem.eql(u8, &encodeRel32Call(@truncate(ADDR_CLIENT_JOIN_EVENT_CALL), @truncate(ADDR_ORIG_CLIENT_JOIN_EVENT_FUNC)), &[_]u8{ 0xE8, 0x49, 0xD3, 0x01, 0x00 }));
+    std.debug.assert(std.mem.eql(u8, &encodeRel32Call(@truncate(ADDR_GAME_TICK_CALL), @truncate(ADDR_ORIG_GAME_UPDATE_FUNC)), &[_]u8{ 0xE8, 0x52, 0xDB, 0xFF, 0xFF }));
+}
+
+/// Pure call-site chaining logic operating on a 5-byte instruction buffer (host-testable).
+pub fn applyChainedCallPatch(
+    call_site: u32,
+    hook_addr: u32,
+    site_bytes: *[5]u8,
+    prev_target_out: *usize,
+    state: *CallSiteHookState,
+) bool {
+    const prev = decodeRel32CallTarget(call_site, site_bytes) orelse return false;
+    if (prev == hook_addr) {
+        return true;
     }
 
-    const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(hook_fn))) - @as(isize, @bitCast(addr)) - 5));
-    const rb: [4]u8 = @bitCast(rel);
-
-    target[0] = 0xE8; // CALL rel32
-    target[1] = rb[0];
-    target[2] = rb[1];
-    target[3] = rb[2];
-    target[4] = rb[3];
-
-    var dummy: u32 = 0;
-    _ = VirtualProtect(target, 5, old_protect, &dummy);
+    const patched = encodeRel32Call(call_site, hook_addr);
+    state.orig_bytes = site_bytes.*;
+    state.patched_bytes = patched;
+    state.installed = true;
+    prev_target_out.* = @as(usize, prev);
+    site_bytes.* = patched;
     return true;
 }
 
-/// Restore original 5 bytes of a call site
-pub fn unhookCallSite(addr: usize, orig_bytes: *const [5]u8) bool {
+/// Pure call-site unhook logic: restores captured previous bytes only if our exact
+/// patched bytes are still present (avoids clobbering hooks chained after us).
+pub fn revertChainedCallPatch(site_bytes: *[5]u8, state: *CallSiteHookState) bool {
+    if (!state.installed) return true;
+    const still_ours = std.mem.eql(u8, site_bytes, &state.patched_bytes);
+    if (still_ours) {
+        site_bytes.* = state.orig_bytes;
+    }
+    state.installed = false;
+    return still_ours;
+}
+
+/// Hook a 5-byte `CALL rel32` site with chaining and original-opcode validation.
+pub fn hookCallSiteChained(
+    addr: usize,
+    hook_fn: *const anyopaque,
+    prev_target_out: *usize,
+    state: *CallSiteHookState,
+) bool {
     var old_protect: u32 = 0;
-    const target: [*]u8 = @ptrFromInt(addr);
+    const target: *[5]u8 = @ptrFromInt(addr);
 
     if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
         return false;
     }
 
-    @memcpy(target[0..5], orig_bytes);
+    const ok = applyChainedCallPatch(
+        @truncate(addr),
+        @truncate(@intFromPtr(hook_fn)),
+        target,
+        prev_target_out,
+        state,
+    );
 
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 5, old_protect, &dummy);
-    return true;
+    return ok;
+}
+
+/// Restore previous 5 bytes of a chained call site (only if still head of chain).
+pub fn unhookCallSiteChained(addr: usize, state: *CallSiteHookState) bool {
+    if (!state.installed) return true;
+    var old_protect: u32 = 0;
+    const target: *[5]u8 = @ptrFromInt(addr);
+
+    if (VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
+        return false;
+    }
+
+    const restored = revertChainedCallPatch(target, state);
+
+    var dummy: u32 = 0;
+    _ = VirtualProtect(target, 5, old_protect, &dummy);
+    return restored;
 }
 
 /// Send in-game server announcement message via Packet 0x26
@@ -205,4 +280,58 @@ pub fn broadcastGameMessage(pGame: *D2GameStrc, msg: []const u8, color: u8) void
             pUnit = next_unit_ptr.*;
         }
     }
+}
+
+test "encodeRel32Call handles high Wine/LAA base addresses without overflow" {
+    const site: u32 = @truncate(ADDR_GAME_TICK_CALL);
+    const high_targets = [_]u32{ 0x80000000, 0x80001234, 0xF000BEEF, 0xFFFFF000 };
+    for (high_targets) |target| {
+        const instr = encodeRel32Call(site, target);
+        try std.testing.expectEqual(@as(u8, 0xE8), instr[0]);
+        try std.testing.expectEqual(@as(?u32, target), decodeRel32CallTarget(site, &instr));
+    }
+}
+
+test "chained call-site hooks support two plugins in either order and safe LIFO/out-of-order unhook" {
+    const site: u32 = @truncate(ADDR_GAME_TICK_CALL);
+    const vanilla: u32 = @truncate(ADDR_ORIG_GAME_UPDATE_FUNC);
+    const hook_a: u32 = 0x80102030;
+    const hook_b: u32 = 0x82304050;
+
+    var mem_bytes = encodeRel32Call(site, vanilla);
+    var prev_a: usize = vanilla;
+    var state_a: CallSiteHookState = .{};
+    var prev_b: usize = vanilla;
+    var state_b: CallSiteHookState = .{};
+
+    // Plugin A installs first
+    try std.testing.expect(applyChainedCallPatch(site, hook_a, &mem_bytes, &prev_a, &state_a));
+    try std.testing.expectEqual(@as(usize, vanilla), prev_a);
+    try std.testing.expectEqual(@as(?u32, hook_a), decodeRel32CallTarget(site, &mem_bytes));
+
+    // Self-rehook is a no-op and never introduces a cycle
+    try std.testing.expect(applyChainedCallPatch(site, hook_a, &mem_bytes, &prev_a, &state_a));
+    try std.testing.expectEqual(@as(usize, vanilla), prev_a);
+
+    // Plugin B installs second on top of A
+    try std.testing.expect(applyChainedCallPatch(site, hook_b, &mem_bytes, &prev_b, &state_b));
+    try std.testing.expectEqual(@as(usize, hook_a), prev_b);
+    try std.testing.expectEqual(@as(?u32, hook_b), decodeRel32CallTarget(site, &mem_bytes));
+
+    // Out-of-order detach of A must NOT clobber B
+    try std.testing.expect(!revertChainedCallPatch(&mem_bytes, &state_a));
+    try std.testing.expectEqual(@as(?u32, hook_b), decodeRel32CallTarget(site, &mem_bytes));
+
+    // Detach of B restores A's call bytes (not vanilla)
+    try std.testing.expect(revertChainedCallPatch(&mem_bytes, &state_b));
+    try std.testing.expectEqual(@as(?u32, hook_a), decodeRel32CallTarget(site, &mem_bytes));
+}
+
+test "applyChainedCallPatch rejects non-CALL bytes" {
+    var bad_bytes = [_]u8{ 0x90, 0x90, 0x90, 0x90, 0x90 };
+    var prev: usize = ADDR_ORIG_GAME_UPDATE_FUNC;
+    var state: CallSiteHookState = .{};
+    try std.testing.expect(!applyChainedCallPatch(@truncate(ADDR_GAME_TICK_CALL), 0x80001234, &bad_bytes, &prev, &state));
+    try std.testing.expect(!state.installed);
+    try std.testing.expectEqual(ADDR_ORIG_GAME_UPDATE_FUNC, prev);
 }

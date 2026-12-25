@@ -5,24 +5,20 @@ const cfg = @import("config.zig");
 const logger = @import("logger.zig");
 const announce_hook = @import("announce_hook.zig");
 
-const ORIG_JOIN_BYTES: [5]u8 = [_]u8{ 0xE8, 0x49, 0xD3, 0x01, 0x00 };
-const ORIG_TICK_BYTES: [5]u8 = [_]u8{ 0xE8, 0x52, 0xDB, 0xFF, 0xFF };
-
 /// Naked assembly hook at 0x0052D6F2 (inside D2GAME_ClientJoin)
-/// Intercepts call to 0x0054AA40 (event broadcast):
+/// Intercepts call to 0x0054AA40 (event broadcast) or a previously chained hook:
 ///   ECX = pGame
 ///   EDX = pEventData
 ///   ESI = pClient
-/// Executes original 0x0054AA40 first, then runs announce_hook.onPlayerJoin(pGame, pClient).
+/// Executes previous handler first, then runs announce_hook.onPlayerJoin(pGame, pClient).
 pub export fn Hook_ClientJoinEvent() callconv(.naked) void {
     asm volatile (
         \\pushal
         \\pushfl
-        // Call original 0x0054AA40 with ECX=pGame, EDX=pEventData
+        // Call previous handler (vanilla 0x0054AA40 or chained plugin) with ECX=pGame, EDX=pEventData
         \\pushl %edx
         \\pushl %ecx
-        \\movl $0x0054aa40, %eax
-        \\call *%eax
+        \\call *_prev_client_join_call
         \\popl %ecx          // restore pGame
         \\popl %edx          // restore pEventData
         // Now invoke announcement join handler: onPlayerJoin(pGame, pClient)
@@ -39,9 +35,9 @@ pub export fn Hook_ClientJoinEvent() callconv(.naked) void {
 }
 
 /// Naked assembly hook at 0x0052FD19 (inside QSERVER_TickAllGames)
-/// Intercepts call to 0x0052D870 (D2GAME_UpdateGame):
+/// Intercepts call to 0x0052D870 (D2GAME_UpdateGame) or a previously chained hook:
 ///   ECX = pGame
-/// Executes announce_hook.onGameTick(pGame), then tail-calls original 0x0052D870.
+/// Executes announce_hook.onGameTick(pGame), then tail-calls previous handler.
 pub export fn Hook_GameUpdate() callconv(.naked) void {
     asm volatile (
         \\pushal
@@ -52,9 +48,8 @@ pub export fn Hook_GameUpdate() callconv(.naked) void {
         \\addl $4, %esp
         \\popfl
         \\popal
-        // Tail-call original 0x0052D870
-        \\movl $0x0052d870, %eax
-        \\jmp *%eax
+        // Tail-call previous handler (vanilla 0x0052D870 or chained plugin such as baal_waves)
+        \\jmp *_prev_game_tick_call
         :
         : [on_tick] "X" (&announce_hook.onGameTick),
     );
@@ -82,15 +77,31 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
         });
 
         // 1. Hook Client Join Event Call Site (0x0052D6F2)
-        if (d2.hookCallSite(d2.ADDR_CLIENT_JOIN_EVENT_CALL, &Hook_ClientJoinEvent)) {
-            logger.logMsg("Successfully hooked ClientJoinEvent at 0x{X:08}!\n", .{d2.ADDR_CLIENT_JOIN_EVENT_CALL});
+        if (d2.hookCallSiteChained(
+            d2.ADDR_CLIENT_JOIN_EVENT_CALL,
+            &Hook_ClientJoinEvent,
+            &d2.prev_client_join_call,
+            &d2.join_hook_state,
+        )) {
+            logger.logMsg("Successfully hooked ClientJoinEvent at 0x{X:08}! (prev_hook=0x{X:08})\n", .{
+                d2.ADDR_CLIENT_JOIN_EVENT_CALL,
+                d2.prev_client_join_call,
+            });
         } else {
             logger.logMsg("FAILED to hook ClientJoinEvent at 0x{X:08}!\n", .{d2.ADDR_CLIENT_JOIN_EVENT_CALL});
         }
 
         // 2. Hook Game Tick Call Site (0x0052FD19)
-        if (d2.hookCallSite(d2.ADDR_GAME_TICK_CALL, &Hook_GameUpdate)) {
-            logger.logMsg("Successfully hooked GameUpdate Tick at 0x{X:08}!\n", .{d2.ADDR_GAME_TICK_CALL});
+        if (d2.hookCallSiteChained(
+            d2.ADDR_GAME_TICK_CALL,
+            &Hook_GameUpdate,
+            &d2.prev_game_tick_call,
+            &d2.tick_hook_state,
+        )) {
+            logger.logMsg("Successfully hooked GameUpdate Tick at 0x{X:08}! (prev_hook=0x{X:08})\n", .{
+                d2.ADDR_GAME_TICK_CALL,
+                d2.prev_game_tick_call,
+            });
         } else {
             logger.logMsg("FAILED to hook GameUpdate Tick at 0x{X:08}!\n", .{d2.ADDR_GAME_TICK_CALL});
         }
@@ -99,9 +110,9 @@ pub export fn DllMain(hinst: win.HINSTANCE, reason: win.DWORD, reserved: win.LPV
     }
 
     if (reason == 0) { // DLL_PROCESS_DETACH
-        _ = d2.unhookCallSite(d2.ADDR_CLIENT_JOIN_EVENT_CALL, &ORIG_JOIN_BYTES);
-        _ = d2.unhookCallSite(d2.ADDR_GAME_TICK_CALL, &ORIG_TICK_BYTES);
-        logger.logMsg("Server Announcement Mod detached. Restored original call sites.\n", .{});
+        _ = d2.unhookCallSiteChained(d2.ADDR_CLIENT_JOIN_EVENT_CALL, &d2.join_hook_state);
+        _ = d2.unhookCallSiteChained(d2.ADDR_GAME_TICK_CALL, &d2.tick_hook_state);
+        logger.logMsg("Server Announcement Mod detached. Restored owned call sites.\n", .{});
         logger.closeLog();
     }
 

@@ -360,6 +360,25 @@ var g_sell_hook_addr: usize = 0;
 
 var g_su_hook_installed: bool = false;
 var g_su_orig_bytes: [9]u8 = [_]u8{0} ** 9;
+var g_su_patched_bytes: [9]u8 = [_]u8{0} ** 9;
+
+/// Encode a 5-byte x86 `JMP rel32` (0xE9) instruction using wrapping unsigned
+/// arithmetic so high DLL base addresses (>= 0x80000000 under Wine/LAA) never
+/// overflow under `ReleaseSafe`.
+pub fn encodeRel32Jmp(site: u32, target: u32) [5]u8 {
+    const rel: u32 = target -% site -% 5;
+    var out: [5]u8 = undefined;
+    out[0] = 0xE9;
+    std.mem.writeInt(u32, out[1..5], rel, .little);
+    return out;
+}
+
+/// Decode the target virtual address of a 5-byte x86 `JMP rel32` instruction.
+pub fn decodeRel32JmpTarget(site: u32, instr: *const [5]u8) ?u32 {
+    if (instr[0] != 0xE9) return null;
+    const rel = std.mem.readInt(u32, instr[1..5], .little);
+    return site +% 5 +% rel;
+}
 
 /// Install chained hook at Packet 0x33 dispatch table entry `0x006E0EB0`.
 pub fn hookPacket0x33(new_handler: *const anyopaque) bool {
@@ -414,18 +433,13 @@ pub fn hookSpawnSuperUnique(new_handler: *const anyopaque) bool {
         @memcpy(&g_su_orig_bytes, target[0..9]);
     }
 
-    const rel: i32 = @as(i32, @intCast(@as(isize, @bitCast(@intFromPtr(new_handler))) - @as(isize, @bitCast(ADDR_SPAWN_SUPER_UNIQUE)) - 5));
-    const rb: [4]u8 = @bitCast(rel);
-
-    target[0] = 0xE9; // JMP rel32
-    target[1] = rb[0];
-    target[2] = rb[1];
-    target[3] = rb[2];
-    target[4] = rb[3];
-    target[5] = 0x90;
-    target[6] = 0x90;
-    target[7] = 0x90;
-    target[8] = 0x90;
+    const jmp = encodeRel32Jmp(@truncate(ADDR_SPAWN_SUPER_UNIQUE), @truncate(@intFromPtr(new_handler)));
+    @memcpy(g_su_patched_bytes[0..5], &jmp);
+    g_su_patched_bytes[5] = 0x90;
+    g_su_patched_bytes[6] = 0x90;
+    g_su_patched_bytes[7] = 0x90;
+    g_su_patched_bytes[8] = 0x90;
+    @memcpy(target[0..9], &g_su_patched_bytes);
     g_su_hook_installed = true;
 
     var dummy: u32 = 0;
@@ -433,7 +447,8 @@ pub fn hookSpawnSuperUnique(new_handler: *const anyopaque) bool {
     return true;
 }
 
-/// Restore saved 9 prologue bytes of D2Game_SpawnSuperUnique on DLL_PROCESS_DETACH.
+/// Restore saved 9 prologue bytes of D2Game_SpawnSuperUnique on DLL_PROCESS_DETACH
+/// (only if our exact patched bytes are still present).
 pub fn unhookSpawnSuperUnique() void {
     if (!g_su_hook_installed) return;
     var old_protect: u32 = 0;
@@ -442,7 +457,9 @@ pub fn unhookSpawnSuperUnique() void {
     if (VirtualProtect(target, 9, PAGE_EXECUTE_READWRITE, &old_protect) == .FALSE) {
         return;
     }
-    @memcpy(target[0..9], &g_su_orig_bytes);
+    if (std.mem.eql(u8, target[0..9], &g_su_patched_bytes)) {
+        @memcpy(target[0..9], &g_su_orig_bytes);
+    }
     var dummy: u32 = 0;
     _ = VirtualProtect(target, 9, old_protect, &dummy);
     g_su_hook_installed = false;
@@ -651,4 +668,14 @@ test "sanitizeName extracts valid ASCII and rejects empty or control bytes" {
     try std.testing.expectEqualStrings("SorcA", sanitizeName("SorcA\x00garbage", &dst));
     try std.testing.expectEqualStrings("?", sanitizeName("\x00\x00", &dst));
     try std.testing.expectEqualStrings("?", sanitizeName("\x01bad", &dst));
+}
+
+test "encodeRel32Jmp handles high Wine/LAA base addresses without overflow" {
+    const site: u32 = @truncate(ADDR_SPAWN_SUPER_UNIQUE);
+    const targets = [_]u32{ 0x00401000, 0x10002000, 0x80000000, 0x80001234, 0xF1234567 };
+    for (targets) |target| {
+        const jmp = encodeRel32Jmp(site, target);
+        try std.testing.expectEqual(@as(u8, 0xE9), jmp[0]);
+        try std.testing.expectEqual(@as(?u32, target), decodeRel32JmpTarget(site, &jmp));
+    }
 }

@@ -30,4 +30,16 @@ pub fn build(b: *std.Build) void {
     // Copy INI config file
     const copy_ini = b.addInstallFile(b.path("announcement.ini"), "../bin/announcement.ini");
     b.getInstallStep().dependOn(&copy_ini.step);
+
+    // Automated unit test suite
+    const test_step = b.step("test", "Run announcement unit and regression tests");
+    const unit_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/d2engine.zig"),
+            .target = target,
+            .optimize = .Debug,
+        }),
+    });
+    const run_tests = b.addRunArtifact(unit_tests);
+    test_step.dependOn(&run_tests.step);
 }
