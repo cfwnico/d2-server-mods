@@ -126,8 +126,8 @@ zig build -Doptimize=ReleaseSafe
 ```bash
 Game.exe ... --loaddll mf_bonus.dll
 ```
-修改 `mf_bonus.ini` 后执行滚动重启生效：
+修改 `mf_bonus.ini` 后重启游戏服 Docker 容器生效：
 ```bash
-sudo k3s kubectl rollout restart deployment/d2gs-1-14d -n realm
+docker restart <d2gs_container>
 ```
 *(本插件保持单一职责，不包含命令行长度补丁；同时挂载多个 DLL 时请搭配 `cmdline_fix.dll` 使用。)*

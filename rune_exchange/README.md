@@ -174,7 +174,7 @@ MaxRune=30
 ### 4.1 服务端部署步骤
 1. 将 `bin/rune_exchange.dll` 与 `bin/rune_exchange.ini` 拷贝至服务器的 Mod 挂载目录：
    ```bash
-   # 宿主机路径（对应 k3s 容器内的 /mods/）
+   # 宿主机路径（对应 Docker 容器内的 /mods/）
    /home/cfwd2/d2mods/rune_exchange.dll
    /home/cfwd2/d2mods/rune_exchange.ini
    ```
@@ -182,9 +182,9 @@ MaxRune=30
    ```bash
    chmod 777 /home/cfwd2/d2mods/rune_exchange.dll /home/cfwd2/d2mods/rune_exchange.ini
    ```
-3. 重启 GameServer 实例（通过 Kubernetes Rolling Restart 或 Helm）：
+3. 重启 GameServer Docker 容器实例：
    ```bash
-   sudo k3s kubectl rollout restart deployment/d2gs-1-14d -n realm
+   docker restart <d2gs_container>
    ```
 
 ### 4.2 自动部署脚本参考 (`temp/deploy_mod.py`)
@@ -199,7 +199,7 @@ python temp/deploy_mod.py
 - 宿主机：`/home/cfwd2/d2mods/rune_exchange.log`
 - 查看命令：
   ```bash
-  sudo k3s kubectl exec deployment/d2gs-1-14d -n realm -- tail -n 50 /mods/rune_exchange.log
+  docker exec <d2gs_container> tail -n 50 /mods/rune_exchange.log
   ```
 
 ---
@@ -325,7 +325,7 @@ zig build -Doptimize=ReleaseSafe
   - **解决方案**：将 170 个 4 字节精英装备代码转换为预先排序的 `u32` 数组，由逐项字符串遍历优化为 7~8 次比较的二分查找。
 
 - [x] **【排查备忘】Linux / Wine 容器环境热更新注意事项**：
-  - **排查记录**：在 Kubernetes / Wine 环境下，游戏服务端启动时通过 `mmap` 将 DLL 载入内存。直接在宿主机 `/home/cfwd2/d2mods/` 覆盖 DLL 仅解除原有磁盘 inode，容器进程仍在执行标记为 `(deleted)` 的旧内存代码。更新 DLL 后**必须执行 `kubectl rollout restart deployment/d2gs-1-14d -n realm` 重启游戏容器**，新 DLL 才会真正载入生效。
+  - **排查记录**：在 Docker / Wine 环境下，游戏服务端启动时通过 `mmap` 将 DLL 载入内存。直接在宿主机 `/home/cfwd2/d2mods/` 覆盖 DLL 仅解除原有磁盘 inode，容器进程仍在执行标记为 `(deleted)` 的旧内存代码。更新 DLL 后**必须执行 `docker restart <d2gs_container>` 重启游戏容器**，新 DLL 才会真正载入生效。
 
 - [x] **【已修复】Packet 0x26 系统消息封包偏移 `[2]` 错误写入颜色值**：
   - **根本原因**：`sendPacketToClient` 函数在构造 Packet 0x26 封包时，将 `color` 同时写入了偏移 `[2]` 和 `[8]`。根据客户端解析规范（6.3 节），偏移 `[2..3]` 应固定为 `0x00, 0x00`，颜色字段仅位于偏移 `[8]`。虽然在当前客户端版本下未观测到明显异常，但该行为不符合封包规范，在某些客户端版本下可能导致系统消息解析异常或不显示。

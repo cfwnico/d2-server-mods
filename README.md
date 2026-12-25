@@ -1,6 +1,6 @@
 # D2 Dedicated Server Mods (1.14d)
 
-本仓库用于存放暗黑破坏神 II（Diablo II）1.14d 服务端（基于 [d2-dedicated-server](https://github.com/jaenster/d2-dedicated-server)，Wine / Linux / Kubernetes 容器集群部署）的全部纯服务端特色功能插件（Feature DLLs）的源码、发布产物与技术文档。
+本仓库用于存放暗黑破坏神 II（Diablo II）1.14d 服务端（基于 [d2-dedicated-server](https://github.com/jaenster/d2-dedicated-server)，Wine / Linux / Docker 容器集群部署）的全部纯服务端特色功能插件（Feature DLLs）的源码、发布产物与技术文档。
 
 > **核心原则**：纯服务端实现、客户端零补丁、原生服务端源码零侵入、各插件高内聚独立热插拔。
 
@@ -96,14 +96,14 @@ cd viper_bug_fix && zig build test
 
 1. **宿主机与容器挂载对应关系**：
    - 宿主机目录：`/home/cfwd2/d2mods/`（多节点集群部署时需同步更新 `mods/` 与 `mods2/`，**不要同步 `.log` 文件**）
-   - K3s 游戏服务端容器内路径：`/mods/`
+   - Docker 游戏服务端容器内路径：`/mods/`
    - 驱动器映射（Wine 环境）：`Z:\mods\`
 
 2. **快速部署命令**：
    ```bash
    # 将目标插件 bin/ 目录下的 .dll 及配置文件（.ini / .json，anya_portal / cmdline_fix / cow_portal / infinite_ammo / larzuk_socket / mana_burn_fix / viper_bug_fix 无需配置文件）
-   # 拷贝至服务器对应 mods 目录后，执行优雅滚动重启以载入新 DLL：
-   sudo k3s kubectl rollout restart deployment/d2gs-1-14d -n realm
+   # 拷贝至服务器对应 mods 目录后，重启对应游戏服 Docker 容器以载入新 DLL：
+   docker restart <d2gs_container>
    ```
    - 仅修改支持热重载的 `.ini` / `.json` 配置时，无需重启容器即可生效。
    - 需临时停用某个无开关插件（如 `anya_portal.dll`、`cmdline_fix.dll`、`cow_portal.dll`、`infinite_ammo.dll`、`larzuk_socket.dll`、`mana_burn_fix.dll`、`viper_bug_fix.dll`）时，可将其重命名为 `*.dll.disable` 并重启容器。

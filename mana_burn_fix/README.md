@@ -1,7 +1,7 @@
 # 暗黑破坏神 II 1.14d 服务端法力燃烧修复插件 (Mana Burn Bugfix Mod)
 
 > **版本**：v1.0.0 (Native Pure)  
-> **适用环境**：Diablo II 1.14d Dedicated Server (Wine / Linux / Kubernetes)  
+> **适用环境**：Diablo II 1.14d Dedicated Server (Wine / Linux / Docker)  
 > **开发语言**：Zig (0.16.0+)  
 > **核心原则**：纯服务端实现、客户端零补丁、零 INI 配置、零运行时开销、100% 还原暴雪原版设计。
 

@@ -1,7 +1,7 @@
 # 暗黑破坏神 II 1.14d 服务端 - 巴尔召唤五小队及大殿巴尔倍增插件 (`baal_waves`)
 
 > **版本**：v1.1.0  
-> **适用环境**：Diablo II 1.14d Dedicated Server (Wine / Linux / Kubernetes)  
+> **适用环境**：Diablo II 1.14d Dedicated Server (Wine / Linux / Docker)  
 > **开发语言**：Zig 0.16.0 (x86 32-bit PE DLL)  
 > **核心原则**：纯服务端实现、客户端零补丁、服务端核心源码零污染、高内聚独立热插拔。
 
@@ -220,9 +220,9 @@ zig build
 
 ### 6.2 部署到远程服务器
 1. 将 `baal_waves.dll` 和 `baal_waves.ini` 拷贝至服务器的 `/home/cfwd2/d2mods/`；
-2. 触发游戏服务 Pod 滚动重启：
+2. 重启游戏服务 Docker 容器：
    ```bash
-   sudo k3s kubectl rollout restart deployment/d2gs-1-14d -n realm
+   docker restart <d2gs_container>
    ```
 
 ---

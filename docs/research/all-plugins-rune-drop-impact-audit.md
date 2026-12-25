@@ -2,7 +2,7 @@
 
 - **调研日期**：2026-12-25
 - **调研范围**：`d2-server-mods` 仓库全部 11 个插件源码、默认配置文件（`.ini` / `.json`）、发布产物（`bin/*.dll`）及上级工作区基线文件（`Game.exe`、`Missiles.txt`）
-- **目标宿主环境**：Diablo II Lord of Destruction **1.14d** 单体 `Game.exe`（固定基址 `0x00400000`，关闭 ASLR；实测文件版本 `1.14.3.71`，SHA-256 `631066C1649C4EA9FFE48BF97E24C00BCA1F7A6759C21150F1A79982589ADAAF`），运行于基于 `jaenster/d2-dedicated-server` 的 Wine / Linux / Kubernetes 容器集群
+- **目标宿主环境**：Diablo II Lord of Destruction **1.14d** 单体 `Game.exe`（固定基址 `0x00400000`，关闭 ASLR；实测文件版本 `1.14.3.71`，SHA-256 `631066C1649C4EA9FFE48BF97E24C00BCA1F7A6759C21150F1A79982589ADAAF`），运行于基于 `jaenster/d2-dedicated-server` 的 Wine / Linux / Docker 容器集群
 - **基线提交**：`de19bd9`（全仓库 11 个插件的 `bin/*.dll` 均与各自 `src/` 最新提交一致，无陈旧二进制）
 
 ---
@@ -175,10 +175,10 @@
 如果服主/玩家确认异常的是**“单只普通怪物地面原生掉落高号符文的概率明显高于 1.14d 原版”**（而非 `baal_waves` 3 倍王座/巴尔或 `rune_exchange` 暗金换符文所致），建议按以下优先级逐项核查服务端容器：
 
 1. **检查 `d2-dedicated-server` 是否挂载了自定义 Excel TXT 或修改过的 MPQ**：
-   - 检查 K3s Deployment（如 `deployment/d2gs-1-14d`）的环境变量 `D2GS_EXTRA_ARGS` 是否包含 `-direct -txt`，以及容器内 `/moddata/data/global/excel/TreasureClassEx.txt`（或覆盖的 `Patch_D2.mpq`）是否存在改动。
+   - 检查 Docker 游戏服容器（及编排配置）的环境变量 `D2GS_EXTRA_ARGS` 是否包含 `-direct -txt`，以及容器内 `/moddata/data/global/excel/TreasureClassEx.txt`（或覆盖的 `Patch_D2.mpq`）是否存在改动。
    - 重点比对 `TreasureClassEx.txt` 中 `Runes 1`～`Runes 17` 的 `Prob1`/`Prob2`、`Act 1~5 (H) Good` 的 `Prob`（原版 `Act 5 (H) Good` 中 `Runes 17` 权重为 `14`，珠宝/宝石等总和远大于此），以及各怪物 TC 的 `NoDrop` 列是否被批量调低或清零。
 2. **盘点生产容器 `/mods/`（及 `/mods2/`）实际挂载的完整 DLL 列表与启动命令行**：
-   - 通过 `kubectl exec` 检查容器内 `/mods/` 与 `Game.exe` 实际 `--loaddll` 参数，确认是否存在**未纳入本 Git 仓库的第三方插件或老旧测试 DLL**（例如单独打过 `NoDrop=0`、多倍掉落或强制模拟高 `/players` 的 DLL），以及上游 `d2gs.dll` 自身版本与配置（`expmod` 等内置开关通常只改经验，但也应核对其配置与版本）。
+   - 通过 `docker exec` 检查容器内 `/mods/` 与 `Game.exe` 实际 `--loaddll` 参数，确认是否存在**未纳入本 Git 仓库的第三方插件或老旧测试 DLL**（例如单独打过 `NoDrop=0`、多倍掉落或强制模拟高 `/players` 的 DLL），以及上游 `d2gs.dll` 自身版本与配置（`expmod` 等内置开关通常只改经验，但也应核对其配置与版本）。
 3. **核查房间人数（含多开/挂机小号）对 `NoDrop` 的指数压降效应**：
    - Diablo II 1.14d 的 `NoDrop` 并非线性变化，而是以有效人数 `N_eff = 1 + floor(同区域组队人数/2) + floor(非同区域人数/2)` 做幂次计算。以常见普通怪物（基础 `NoDrop = 100 / 160 = 62.5%`）为例：
      - `P1`（单人）：不掉物概率 `62.5%`，掉物率 `37.5%`
