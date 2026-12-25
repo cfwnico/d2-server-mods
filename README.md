@@ -19,6 +19,7 @@
 | [**Infinite Ammo**](infinite_ammo/) | **弹药与投掷物无限数量**：<br>• **远程与技能零消耗**：箭矢、弩箭、标枪、飞刀、飞斧与投掷药水在数量 ≥ 1 时，远程攻击及多重箭、扫射、闪电之怒、双投、穿刺等技能均不扣除数量；<br>• **免疫近战隐性消耗**：投掷武器（含无形装备）用于近战攻击时不再扣减隐性耐久或折算消耗数量，同时保留普通武器/防具耐久及回城书/辨识书/钥匙原版消耗；<br>• **即插即用、客户端零不同步**：零 INI、零日志、全难度生效，保留 `0x3E` 属性同步与自然回复机制，数量为 0 的破损老武器不复活。 |
 | [**Larzuk Infinite Socket**](larzuk_socket/) | **拉苏克无限打孔**：<br>• **地狱难度无限打孔**：击杀地狱难度督军山克后，拉苏克的打孔菜单永久可用（老角色进服自动恢复资格），普通和噩梦难度维持原版一次性规则；<br>• **安全退回、即插即用**：延续原版孔数规则且不收取额外费用，不符合要求的装备会安全退回背包，无需任何配置。 |
 | [**Mana Burn Bugfix**](mana_burn_fix/) | **法力燃烧 Bug 修复**：<br>• **修复秒空蓝 Bug**：彻底修复原版怪物“法力燃烧”词缀伤害异常暴涨 256 倍导致一击空蓝的恶性 Bug，还原暴雪正常的吸蓝数值；<br>• **即插即用**：无需任何配置，放入即生效，无额外性能负担。 |
+| [**MF Bonus**](mf_bonus/) | **全局寻宝值加成**：<br>• **掉落结算层叠加**：全职业、全等级、全难度统一为存在有效**归属玩家**（玩家自身、雇佣兵或召唤物）的掉落叠加一次可配置的**原始寻宝值**，由原版递减公式自动换算**有效寻宝值**；<br>• **启动只读与零存档污染**：启动期一次性冻结 `mf_bonus.ini`（缺失时 Fail-Closed 默认 `BonusMF=0`），运行期零锁、零文件 I/O、零存档接触，客户端零补丁。 |
 | [**Rune Exchange & Diablo Clone**](rune_exchange/) | **暗金换符文与超级暗黑 (DC) 触发**：<br>• **暗金换高级符文**：全难度任意商人处出售暗金装备，可直接兑换 18#～30#（可配至 33#）高级符文，兑换后装备销毁不可回购、货架即时刷新并发送绿色提示；<br>• **单房间召唤超级暗黑**：地狱难度向任意商人出售 1 枚 33# 符文，100% 触发当前房间事件并全房金色提示，野外遇到的第一个特殊固定怪物会变成超级暗黑，必掉毁灭小护身符；<br>• **房间隔离与热更新**：事件仅限当前触发房间生效，修改配置即时生效。 |
 | [**Viper Bug Fix**](viper_bug_fix/) | **墓穴毒蛇伤害缺陷修复**：<br>• **后置纯毒素过滤**：拦截投射物伤害计算，针对**毒蛇毒云**（`Id 649`）仅保留原版随难度缩放的毒素伤害并清零异常继承的物理、元素、吸取与命中标志，彻底消除每帧瞬秒 Bug；<br>• **零误伤、即插即用**：**毒蛇标枪**（`Id 648`）直击与其他投射物完全不受影响，零 INI、零日志、客户端零补丁。 |
 
@@ -37,6 +38,7 @@ d2-server-mods/
 ├── infinite_ammo/    # 弹药与投掷物无限数量即插即用插件（远程/技能与近战隐性消耗双拦截、零 INI、零日志）
 ├── larzuk_socket/    # 拉苏克打孔任务无限重复插件（即插即用、零 INI、零日志、客户端零补丁）
 ├── mana_burn_fix/    # 法力燃烧 256 倍秒空蓝 Bug 修复插件（纯服务端微创 NOP 修复、零 INI、零运行时开销）
+├── mf_bonus/         # 全局寻宝值加成功能型可配置插件（掉落结算层单点拦截，启动期只读 INI 冻结原始寻宝值）
 ├── rune_exchange/    # NPC 出售暗金置换符文与超级暗黑破坏神（DC）单房间触发二合一插件
 ├── viper_bug_fix/    # 墓穴毒蛇伤害缺陷修复插件（即插即用静默插件，毒蛇毒云后置纯毒素过滤、消除异常物理/元素瞬秒）
 ├── docs/             # 协作与 Agent 工作流规范文档
@@ -65,6 +67,7 @@ cd cube_enhance  && zig build -Doptimize=ReleaseSafe
 cd infinite_ammo && zig build -Doptimize=ReleaseSafe
 cd larzuk_socket && zig build -Doptimize=ReleaseSafe
 cd mana_burn_fix && zig build -Doptimize=ReleaseSafe
+cd mf_bonus      && zig build -Doptimize=ReleaseSafe
 cd rune_exchange && zig build -Doptimize=ReleaseSafe
 cd viper_bug_fix && zig build -Doptimize=ReleaseSafe
 ```
@@ -82,6 +85,7 @@ cd cow_portal    && zig build test
 cd cube_enhance  && zig build test
 cd infinite_ammo && zig build test
 cd larzuk_socket && zig build test
+cd mf_bonus      && zig build test
 cd rune_exchange && zig build test
 cd viper_bug_fix && zig build test
 ```
@@ -128,5 +132,6 @@ cd viper_bug_fix && zig build test
 - [Infinite Ammo 弹药与投掷物无限数量技术文档](infinite_ammo/README.md)
 - [Larzuk Infinite Socket 拉苏克无限打孔详细技术文档](larzuk_socket/README.md)
 - [Mana Burn Bugfix 服务端法力燃烧修复技术文档](mana_burn_fix/README.md)
+- [MF Bonus 全局寻宝值加成技术文档](mf_bonus/README.md)
 - [Rune Exchange & Diablo Clone 详细技术文档](rune_exchange/README.md)
 - [Viper Bug Fix 墓穴毒蛇伤害缺陷修复技术文档](viper_bug_fix/README.md)
