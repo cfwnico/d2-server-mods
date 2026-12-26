@@ -126,6 +126,7 @@ pub var g_ext_hooks: swap_txn.ExtensionHooks = .{};
 
 // Chained previous targets used by naked assembly trampolines
 pub export var prev_save_load_char: usize = d2.ADDR_ORIG_SAVE_LOAD_CHAR;
+pub export var prev_save_player: usize = 0;
 pub export var prev_stash_open: usize = d2.ADDR_ORIG_STASH_OPEN;
 pub export var prev_packet_0x15: usize = d2.ADDR_ORIG_SCMD_0x15;
 pub export var prev_packet_0x18: usize = d2.ADDR_ORIG_SCMD_0x18;
@@ -167,6 +168,7 @@ var h_packet_0x1F = patcher.DataSlotHook{
 var h_save_player = patcher.InlineDetourHook(6){
     .site = d2.ADDR_SAVE_SAVE_PLAYER,
     .expected_orig = .{ 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x58 },
+    .allow_chaining = true,
 };
 var h_save_write_items = patcher.CallSiteHook{
     .site = d2.ADDR_SAVE_WRITE_ITEMS_CALL,
@@ -830,7 +832,10 @@ export fn onBeforeSavePlayer(p_game: usize, p_player: usize) callconv(.c) i32 {
         LiveStoreAdapter{},
     )) {
         .noop, .committed_pre => 0,
-        .defer_post_d2s => 1,
+        .defer_post_d2s => {
+            sess.pre_save_unchanged_counter = d2.readSaveUnchangedCounter();
+            return 1;
+        },
         .fault => |res| {
             if (safety.classifyTxnFault(res)) |fault| {
                 logSessionEvent(fault.level, fault.event, sess, sess.current_page, sess.current_page, fault.detail);
@@ -850,9 +855,14 @@ export fn onAfterSavePlayer(p_game: usize, p_player: usize, save_ret: i32, defer
     if (sess.in_internal_save) return;
     if (sess.hc_archived or safety.isLiveHardcoreDead(p_player, sess.mode_scope.isHardcore())) return;
 
+    const d2s_ok = d2.isSavePlayerSuccess(
+        @bitCast(save_ret),
+        sess.pre_save_unchanged_counter,
+        d2.readSaveUnchangedCounter(),
+    );
     const res = swap_txn.finishSaveHookFlush(
         sess,
-        save_ret != 0,
+        d2s_ok,
         &g_txn_scratch,
         &g_ext_hooks,
         LiveEngineAdapter{},
@@ -1224,7 +1234,7 @@ pub export fn Hook_SavePlayer() callconv(.naked) void {
         \\pushl 8(%%ebp)
         \\movl -8(%%ebp), %%edx
         \\movl -4(%%ebp), %%ecx
-        \\call %[orig_fn:P]
+        \\call *_prev_save_player
         \\pushl %%eax
         \\pushl -12(%%ebp)
         \\pushl %%eax
@@ -1238,7 +1248,6 @@ pub export fn Hook_SavePlayer() callconv(.naked) void {
         \\ret $8
         :
         : [pre_cb] "X" (&onBeforeSavePlayer),
-          [orig_fn] "X" (&Orig_SavePlayer_Trampoline),
           [post_cb] "X" (&onAfterSavePlayer),
     );
 }
@@ -1410,9 +1419,14 @@ fn uninstallAllHooks(mem: Win32Memory) void {
 }
 
 /// Verify read-only 1.14d `Game.exe` code signatures BEFORE touching any `.text` or `.data` byte.
+/// Note: upstream `d2gs.dll` (`srvtrace`) may pre-hook `SAVE_SavePlayer (0x00532400)` with a
+/// 6-byte `E9 rel32 90` detour; accept chainable `E9 rel32 90` there while verifying the
+/// untouched 1.14d body bytes at `0x00532406` (`A1 E0 9D 74 00`).
 fn verify114dSignatures(mem: Win32Memory) bool {
+    const save_player_body_sig = [5]u8{ 0xA1, 0xE0, 0x9D, 0x74, 0x00 };
     return patcher.verifyBytes(mem, h_clear_interact.site, &h_clear_interact.expected_orig) and
-        patcher.verifyBytes(mem, h_save_player.site, &h_save_player.expected_orig) and
+        h_save_player.matchesSignature(mem) and
+        patcher.verifyBytes(mem, d2.ADDR_SAVE_SAVE_PLAYER_RESUME, &save_player_body_sig) and
         patcher.verifyBytes(mem, h_trade_snapshot.site, &h_trade_snapshot.expected_orig) and
         patcher.verifyBytes(mem, h_client_leave.site, &h_client_leave.expected_orig) and
         patcher.verifyBytes(mem, h_game_cleanup.site, &h_game_cleanup.expected_orig);
@@ -1435,7 +1449,22 @@ fn installAllHooksAtomic(mem: Win32Memory) bool {
     const failed_name: ?[]const u8 = blk: {
         // Phase A: exact-prologue InlineDetourHooks & CallSiteHooks (code section)
         if (!logHookInstall("clear_interact", h_clear_interact.install(mem, @intCast(@intFromPtr(&Hook_ClearInteract))))) break :blk "clear_interact";
-        if (!logHookInstall("save_player", h_save_player.install(mem, @intCast(@intFromPtr(&Hook_SavePlayer))))) break :blk "save_player";
+        if (!logHookInstall("save_player", h_save_player.installChained(
+            mem,
+            @intCast(@intFromPtr(&Hook_SavePlayer)),
+            @intFromPtr(&Orig_SavePlayer_Trampoline),
+            &prev_save_player,
+        ))) break :blk "save_player";
+        if (h_save_player.prev_target != 0) {
+            var chain_buf: [64]u8 = undefined;
+            const chain_msg = std.fmt.bufPrint(&chain_buf, "save_player_chained=0x{X:0>8}", .{h_save_player.prev_target}) catch "save_player_chained";
+            logger.logAudit(.{
+                .level = .info,
+                .event = "HOOK_CHAINED",
+                .gs_id = g_config.gsId(),
+                .detail = chain_msg,
+            });
+        }
         if (!logHookInstall("trade_snapshot", h_trade_snapshot.install(mem, @intCast(@intFromPtr(&Hook_TradeSnapshot))))) break :blk "trade_snapshot";
         if (!logHookInstall("client_leave", h_client_leave.install(mem, @intCast(@intFromPtr(&Hook_ClientLeave))))) break :blk "client_leave";
         if (!logHookInstall("game_cleanup", h_game_cleanup.install(mem, @intCast(@intFromPtr(&Hook_GameCleanup))))) break :blk "game_cleanup";

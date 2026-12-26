@@ -66,6 +66,10 @@ pub const ADDR_SET_UNIT_MODE: u32 = 0x00624690; // __stdcall(pUnit, mode)
 pub const ADDR_ITEMS_REMOVE_AND_FREE: u32 = 0x00557FD0; // __fastcall(ECX=pGame, EDX=pItem)
 pub const ADDR_UNITS_GET_ROOM: u32 = 0x00620BB0; // __stdcall(pUnit) -> ?*anyopaque
 pub const ADDR_DUNGEON_IS_TOWN: u32 = 0x0061AB00; // __stdcall(pRoom) -> BOOL
+/// 1.14d global counter incremented exclusively at `0x00532160` inside `SAVE_SaveCharacterToRealm`
+/// (`0x00531EB0`) whenever the freshly serialized `.d2s` matches the last saved client snapshot
+/// byte-for-byte and Blizzard skips redundant realm transmission (returning `EAX = 0`).
+pub const ADDR_SAVE_UNCHANGED_COUNTER: usize = 0x00883D6C;
 
 // Constants
 pub const UNIT_TYPE_PLAYER: DWORD = 0;
@@ -664,6 +668,20 @@ pub fn sendItemAddPacket(p_player: usize, p_item: *UnitAny) void {
     );
 }
 
+/// Read 1.14d unchanged-save skip counter at `0x00883D6C`.
+pub inline fn readSaveUnchangedCounter() u32 {
+    return @as(*align(1) const volatile u32, @ptrFromInt(ADDR_SAVE_UNCHANGED_COUNTER)).*;
+}
+
+/// Interpret `SAVE_SavePlayer (0x00532400)` outcome cleanly:
+/// - `ret != 0`: new `.d2s` bytes were serialized and dispatched to realm/disk.
+/// - `ret == 0` with `unchanged_after != unchanged_before`: Blizzard's `0x00532155..0x00532193`
+///   byte-comparison proved `.d2s` is already identical to the persisted snapshot (no-op success).
+/// - `ret == 0` with counter unchanged: genuine failure (e.g. `0x7310CC == 0` or `D2S_SPLICE_ERR`).
+pub fn isSavePlayerSuccess(ret: u32, unchanged_before: u32, unchanged_after: u32) bool {
+    return ret != 0 or unchanged_after != unchanged_before;
+}
+
 /// 0x00532400: `SAVE_SavePlayer`
 /// Verified against Game.exe 1.14d callers (`0x0052C92D..0x0052C93B`, `0x0052EA28..0x0052EA38`,
 /// `0x0057FD77..0x0057FD83`) and `0x00538830` (`lea eax, [ecx+0x0D]`):
@@ -673,6 +691,7 @@ pub fn invokeSavePlayer(p_game: usize, p_player: usize) bool {
     const p_client = getClientFromPlayer(p_player);
     if (p_game <= MIN_VALID_PTR or p_player <= MIN_VALID_PTR or p_client == 0) return false;
 
+    const unchanged_before = readSaveUnchangedCounter();
     const p_char_name = p_client + OFFSET_CLIENT_CHAR_NAME;
     const args = [3]u32{
         @intCast(p_char_name),
@@ -690,7 +709,15 @@ pub fn invokeSavePlayer(p_game: usize, p_player: usize) bool {
         : [a] "r" (&args),
         : .{ .ecx = true, .edx = true, .memory = true }
     );
-    return ret != 0;
+    const unchanged_after = readSaveUnchangedCounter();
+    return isSavePlayerSuccess(ret, unchanged_before, unchanged_after);
+}
+
+test "isSavePlayerSuccess treats unchanged-save skip counter increment as success while failing closed on real errors" {
+    try std.testing.expect(isSavePlayerSuccess(1, 10, 10));
+    try std.testing.expect(isSavePlayerSuccess(0, 10, 11));
+    try std.testing.expect(isSavePlayerSuccess(0, 0xFFFF_FFFF, 0));
+    try std.testing.expect(!isSavePlayerSuccess(0, 10, 10));
 }
 
 test "ItemSaveData layout matches Game.exe 0x0062AE20 offsets" {

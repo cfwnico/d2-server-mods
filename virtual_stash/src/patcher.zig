@@ -37,6 +37,18 @@ pub fn decodeRel32JmpTarget(site: u32, instr: []const u8) ?u32 {
     return site +% 5 +% rel;
 }
 
+/// Decode a chainable `JMP rel32` + `NOP` padding prologue (`0xE9 rel32 [0x90...]`),
+/// returning the previous detour target only when all trailing padding bytes are `0x90`
+/// and the target exceeds `MIN_VALID_PTR`.
+pub fn decodeChainedJmpTarget(site: u32, instr: []const u8) ?u32 {
+    const target = decodeRel32JmpTarget(site, instr) orelse return null;
+    if (target <= MIN_VALID_PTR) return null;
+    for (instr[5..]) |b| {
+        if (b != 0x90) return null;
+    }
+    return target;
+}
+
 /// Read-only signature check verifying exact expected bytes at `site` before patching.
 pub fn verifyBytes(mem: anytype, site: u32, expected: []const u8) bool {
     var actual: [16]u8 = undefined;
@@ -210,7 +222,7 @@ pub const DataSlotHook = struct {
 };
 
 // ============================================================================
-// 3. InlineDetourHook: `len`-byte (`>= 5`) exact-prologue `JMP rel32` detour
+// 3. InlineDetourHook: `len`-byte (`>= 5`) exact-prologue or chainable `JMP rel32` detour
 // ============================================================================
 
 pub fn InlineDetourHook(comptime len: usize) type {
@@ -220,6 +232,9 @@ pub fn InlineDetourHook(comptime len: usize) type {
 
         site: u32,
         expected_orig: [len]u8,
+        allow_chaining: bool = false,
+        prev_target: u32 = 0,
+        orig_bytes: [len]u8 = [_]u8{0} ** len,
         patched_bytes: [len]u8 = [_]u8{0} ** len,
         installed: bool = false,
 
@@ -227,7 +242,27 @@ pub fn InlineDetourHook(comptime len: usize) type {
             return self.installed;
         }
 
+        /// Read-only pre-check: matches either exact vanilla prologue bytes or (when
+        /// `allow_chaining == true`) an existing `JMP rel32 + NOP*` detour (e.g. d2gs srvtrace).
+        pub fn matchesSignature(self: *const Self, mem: anytype) bool {
+            var current: [len]u8 = undefined;
+            if (!mem.read(self.site, &current)) return false;
+            if (std.mem.eql(u8, &current, &self.expected_orig)) return true;
+            if (self.allow_chaining and decodeChainedJmpTarget(self.site, &current) != null) return true;
+            return false;
+        }
+
         pub fn install(self: *Self, mem: anytype, detour_target: u32) InstallStatus {
+            return self.installChained(mem, detour_target, 0, null);
+        }
+
+        pub fn installChained(
+            self: *Self,
+            mem: anytype,
+            detour_target: u32,
+            fallback_trampoline: usize,
+            prev_out: ?*usize,
+        ) InstallStatus {
             if (self.installed) return .already_installed;
 
             var current: [len]u8 = undefined;
@@ -237,11 +272,32 @@ pub fn InlineDetourHook(comptime len: usize) type {
             if (std.mem.eql(u8, &current, &patched)) {
                 return .already_patched_externally;
             }
-            if (!std.mem.eql(u8, &current, &self.expected_orig)) {
+
+            var resolved_prev: usize = fallback_trampoline;
+            var chained_target: u32 = 0;
+
+            if (std.mem.eql(u8, &current, &self.expected_orig)) {
+                resolved_prev = fallback_trampoline;
+                chained_target = 0;
+            } else if (self.allow_chaining) {
+                const existing = decodeChainedJmpTarget(self.site, &current) orelse return .byte_mismatch;
+                resolved_prev = @as(usize, existing);
+                chained_target = existing;
+            } else {
                 return .byte_mismatch;
             }
-            if (!mem.writeExecutable(self.site, &patched)) return .write_failed;
 
+            // Publish chained target BEFORE patching code (zero race window).
+            const saved_prev = if (prev_out) |p| p.* else 0;
+            if (prev_out) |p| p.* = resolved_prev;
+
+            if (!mem.writeExecutable(self.site, &patched)) {
+                if (prev_out) |p| p.* = saved_prev;
+                return .write_failed;
+            }
+
+            self.orig_bytes = current;
+            self.prev_target = chained_target;
             self.patched_bytes = patched;
             self.installed = true;
             return .installed;
@@ -254,7 +310,7 @@ pub fn InlineDetourHook(comptime len: usize) type {
             if (!mem.read(self.site, &current)) return .read_failed;
 
             if (std.mem.eql(u8, &current, &self.patched_bytes)) {
-                if (mem.writeExecutable(self.site, &self.expected_orig)) {
+                if (mem.writeExecutable(self.site, &self.orig_bytes)) {
                     self.installed = false;
                     return .restored;
                 }
@@ -515,4 +571,42 @@ test "multi-hook atomic install rolls back all previously installed hooks on mid
     try std.testing.expectEqualSlices(u8, &orig_inline, mem.buf[0..6]);
     try std.testing.expectEqualSlices(u8, &orig_call, mem.buf[8..13]);
     try std.testing.expectEqual(@as(u32, 0x0054A5D0), std.mem.readInt(u32, mem.buf[16..20], .little));
+}
+
+test "InlineDetourHook chains cleanly over upstream d2gs JMP rel32 + NOP detour and restores it on uninstall" {
+    const site: u32 = 0x00532400;
+    const vanilla = [6]u8{ 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x58 };
+    const upstream_target: u32 = 0x04CF03A0;
+    const upstream_jmp = encodeRel32Jmp(6, site, upstream_target);
+
+    var mem = FakeMemory.init(site, &upstream_jmp);
+    var h = InlineDetourHook(6){
+        .site = site,
+        .expected_orig = vanilla,
+        .allow_chaining = true,
+    };
+
+    try std.testing.expect(h.matchesSignature(&mem));
+
+    var prev_out: usize = 0;
+    const fallback: usize = 0x1111_2222;
+    const my_detour: u32 = 0x8005_0000;
+    try std.testing.expectEqual(InstallStatus.installed, h.installChained(&mem, my_detour, fallback, &prev_out));
+    try std.testing.expectEqual(@as(usize, upstream_target), prev_out);
+    try std.testing.expectEqual(upstream_target, h.prev_target);
+    try std.testing.expectEqual(@as(?u32, my_detour), decodeRel32JmpTarget(site, mem.buf[0..6]));
+
+    // Uninstall restores upstream d2gs JMP bytes rather than clobbering with vanilla bytes
+    try std.testing.expectEqual(UninstallStatus.restored, h.uninstall(&mem));
+    try std.testing.expectEqualSlices(u8, &upstream_jmp, mem.buf[0..6]);
+
+    // Vanilla bytes fall back to local trampoline
+    var mem_vanilla = FakeMemory.init(site, &vanilla);
+    prev_out = 0;
+    try std.testing.expect(h.matchesSignature(&mem_vanilla));
+    try std.testing.expectEqual(InstallStatus.installed, h.installChained(&mem_vanilla, my_detour, fallback, &prev_out));
+    try std.testing.expectEqual(fallback, prev_out);
+    try std.testing.expectEqual(@as(u32, 0), h.prev_target);
+    try std.testing.expectEqual(UninstallStatus.restored, h.uninstall(&mem_vanilla));
+    try std.testing.expectEqualSlices(u8, &vanilla, mem_vanilla.buf[0..6]);
 }

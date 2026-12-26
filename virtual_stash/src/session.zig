@@ -149,6 +149,9 @@ pub const PlayerSession = struct {
 
     // Reentrancy guard for internal SAVE_SavePlayer flushes
     in_internal_save: bool = false,
+    /// Snapshot of 1.14d unchanged-save skip counter `[0x00883D6C]` captured in `onBeforeSavePlayer`
+    /// so `onAfterSavePlayer` distinguishes unchanged `.d2s` (ret=0 + counter++) from real save failure.
+    pre_save_unchanged_counter: u32 = 0,
 
     // Anti-dupe comparison baseline captured on entering current extended page
     enter_snapshot: PageSnapshotMeta = .{},
