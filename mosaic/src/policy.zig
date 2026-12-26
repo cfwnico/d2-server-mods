@@ -22,8 +22,10 @@ pub const STAT_PASSIVE_COLD_MASTERY: u16 = 331;
 pub const SKILLTAB_LAYER_ASSASSIN_MARTIAL_ARTS: i32 = 20;
 pub const SKILLTAB_PARAM_ASSASSIN_MARTIAL_ARTS: u16 = (6 << 3) | 2; // 50
 
-/// Verified 1.14d ItemType for Hand-to-Hand (Assassin claws, h2h).
-pub const ITEMTYPE_HAND_TO_HAND: u16 = 45; // 0x2D
+/// Verified 1.14d ItemType for Hand-to-Hand (Assassin claws, `h2h` in ItemTypes.txt;
+/// matches Chaos/Pattern/Plague wIType=67 in live Game.exe, and covers `h2h2`=88 via Equiv1=h2h).
+/// Note: 45 is `weap` (generic Weapon), NOT `h2h`.
+pub const ITEMTYPE_HAND_TO_HAND: u16 = 67; // 0x43
 
 /// Verified 1.14d active hand body locations (W-key swap moves active items to 11/12).
 pub const BODYLOC_RARM: u32 = 4;
@@ -104,10 +106,14 @@ pub fn resolveMosaicPropertyIds(records: []const PropertiesTxtRecord) ?MosaicPro
         if (dmg_percent == null and f0 == 7 and f1 == 0) {
             dmg_percent = id;
         }
-        if ((f0 == 1 or f0 == 2 or f0 == 3) and f1 == 0 and set0 == 0) {
-            if (s0 == STAT_ITEM_FASTERATTACKRATE and (swing_ias == null or f0 == 1)) {
+        // Vanilla 1.14d Properties.txt uses func=8 for `swing1`/`swing2`/`swing3` (stat 93).
+        if ((f0 == 8 or f0 == 1 or f0 == 2 or f0 == 3) and f1 == 0 and set0 == 0) {
+            if (s0 == STAT_ITEM_FASTERATTACKRATE and (swing_ias == null or f0 == 8)) {
                 swing_ias = id;
-            } else if (s0 == STAT_PASSIVE_FIRE_MASTERY and (extra_fire == null or f0 == 1)) {
+            }
+        }
+        if ((f0 == 1 or f0 == 2 or f0 == 3) and f1 == 0 and set0 == 0) {
+            if (s0 == STAT_PASSIVE_FIRE_MASTERY and (extra_fire == null or f0 == 1)) {
                 extra_fire = id;
             } else if (s0 == STAT_PASSIVE_COLD_MASTERY and (extra_cold == null or f0 == 1)) {
                 extra_cold = id;
@@ -349,8 +355,8 @@ test "shouldPreserveCharges enforces hit confirmation, single/dual stacking, and
 test "resolveMosaicPropertyIds identifies all 6 Mosaic Properties.txt rows by fingerprint" {
     var table = [_]PropertiesTxtRecord{std.mem.zeroes(PropertiesTxtRecord)} ** 10;
     table[1].nFunc[0] = 7; // dmg%
-    table[2].nFunc[0] = 1;
-    table[2].wStat[0] = STAT_ITEM_FASTERATTACKRATE; // swing2
+    table[2].nFunc[0] = 8;
+    table[2].wStat[0] = STAT_ITEM_FASTERATTACKRATE; // swing1/2/3 (vanilla func=8)
     table[3].nFunc[0] = 10;
     table[3].wStat[0] = STAT_ITEM_ADDSKILL_TAB; // skilltab
     table[4].nFunc[0] = 1;
@@ -367,4 +373,5 @@ test "resolveMosaicPropertyIds identifies all 6 Mosaic Properties.txt rows by fi
     try std.testing.expectEqual(@as(i32, 4), ids.extra_fire);
     try std.testing.expectEqual(@as(i32, 6), ids.extra_cold);
     try std.testing.expectEqual(@as(i32, 5), ids.extra_ltng);
+    try std.testing.expectEqual(@as(u16, 67), ITEMTYPE_HAND_TO_HAND);
 }
